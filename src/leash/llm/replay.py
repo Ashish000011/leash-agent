@@ -24,13 +24,15 @@ class ReplayLLM:
         self.queue: dict[str, deque] = defaultdict(deque)
         self.request_sha: dict[int, str] = {}
         self.mismatches = 0
+        self.guard: deque = deque()
         for rec in iter_records(Path(trace)):
             if rec["type"] == "llm.request":
                 self.request_sha[rec["seq"]] = rec["data"].get("messages_sha", "")
             if rec["type"] == "llm.response" and rec["data"].get("valid", True):
                 d = rec["data"]
                 self.queue[rec["step"]].append((d, self.request_sha.get(d.get("request_seq"), "")))
-        self.recorded_promptguard = None
+            if rec["type"] == "promptguard.score":
+                self.guard.append(rec["data"].get("score"))
 
     def chat(self, purpose: str, messages: list[dict], schema: dict | None = None, schema_name: str = "output",
              max_tokens: int = 1500) -> LLMResult:
@@ -55,4 +57,4 @@ class ReplayLLM:
         return LLMResult(d["content"], parsed, d.get("model", "replay"), "replay")
 
     def prompt_guard(self, text: str) -> float | None:
-        return None
+        return self.guard.popleft() if self.guard else None

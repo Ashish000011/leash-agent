@@ -35,7 +35,10 @@ def estimate_tokens(messages: list[dict]) -> int:
 
 
 def messages_sha(messages: list[dict]) -> str:
-    return hashlib.sha256(json.dumps(messages, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+    """Fingerprint of a prompt, ignoring the random spotlight nonce (so replays can be compared)."""
+    text = json.dumps(messages, sort_keys=True, ensure_ascii=False)
+    text = re.sub(r"UNTRUSTED:[0-9a-f]{8}", "UNTRUSTED:nonce", text)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 class TokenPacer:

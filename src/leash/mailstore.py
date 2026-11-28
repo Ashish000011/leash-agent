@@ -34,9 +34,9 @@ class MailStore:
             (path / sub).mkdir(parents=True, exist_ok=True)
         return path
 
-    def deliver(self, address: str, raw: bytes) -> str:
+    def deliver(self, address: str, raw: bytes, key: str | None = None) -> str:
         box = self.box(address)
-        key = f"{time.time_ns()}.{uuid.uuid4().hex[:8]}.eml"
+        key = key or f"{time.time_ns()}.{uuid.uuid4().hex[:8]}.eml"
         tmp = box / "tmp" / key
         with open(tmp, "wb") as f:
             f.write(raw)
