@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leash monitor</title>
+<style>
+:root{--bg:#f4f5f7;--panel:#fff;--ink:#14171c;--muted:#5f6875;--line:#e2e5ea;--chip:#eef1f5;
+--ok:#1d7f46;--ok-bg:#e7f5ec;--warn:#a35f00;--warn-bg:#fff3e0;--bad:#c0262d;--bad-bg:#fdeced;
+--info:#2f54c8;--info-bg:#eaf0ff;--plan:#6b3fb8;--plan-bg:#f2ecfc;--kill:#d7192a}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1014;--panel:#161a21;--ink:#e6e9ef;--muted:#98a2b0;--line:#252b35;--chip:#202632;
+--ok:#4fc685;--ok-bg:#14271c;--warn:#f2a640;--warn-bg:#2b2112;--bad:#ff6b70;--bad-bg:#2e1517;--info:#86a5ff;--info-bg:#161f36;
+--plan:#b897ff;--plan-bg:#221a33;--kill:#ff3344}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.brand{font-weight:750;font-size:20px;letter-spacing:-.02em}.brand span{font-weight:500;color:var(--muted);font-size:14px;margin-left:6px}
+.pill{padding:4px 10px;border-radius:999px;font-weight:600;font-size:12px;background:var(--chip);color:var(--muted)}
+.pill.running{background:var(--info-bg);color:var(--info)}.pill.idle{background:var(--ok-bg);color:var(--ok)}.pill.killed{background:var(--bad-bg);color:var(--bad)}
+.spacer{flex:1}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:5px 10px}
+button.kill{background:var(--kill);border:0;color:#fff;font-weight:800;font-size:16px;letter-spacing:.08em;padding:10px 22px;border-radius:10px;box-shadow:0 2px 0 rgba(0,0,0,.25)}
+button.kill:active{transform:translateY(1px)}button.kill[disabled]{opacity:.55;cursor:default}
+button.small{padding:2px 8px;font-size:12px}button.ok{border-color:var(--ok);color:var(--ok)}button.bad{border-color:var(--bad);color:var(--bad)}
+#banner{display:none;padding:10px 20px;background:var(--bad-bg);color:var(--bad);font-weight:600;border-bottom:1px solid var(--line)}
+.meters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;padding:14px 20px}
+.meter{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0}
+.meter label{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.meter b{display:block;font-size:20px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meter small{color:var(--muted);font-size:12px}
+#m-step{font-size:14px;font-weight:600;white-space:normal}
+.bar{height:8px;border-radius:5px;background:var(--chip);margin:8px 0 4px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--ok);transition:width .3s}
+main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:14px;padding:0 20px 20px}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:14px;min-width:0}
+h2{margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}h2 small{text-transform:none;letter-spacing:0;font-weight:400}
+ol#events{list-style:none;margin:0;padding:0;max-height:calc(100vh - 260px);overflow:auto}
+#events li{display:grid;grid-template-columns:64px 92px 1fr;gap:8px;padding:6px 6px;border-left:3px solid var(--line);margin-bottom:3px;border-radius:0 6px 6px 0}
+#events li .t{color:var(--muted);font-variant-numeric:tabular-nums;font-size:12px;padding-top:1px}
+#events li .tag{font-size:11px;font-weight:700;letter-spacing:.04em;padding-top:2px}
+#events li.ok{border-color:var(--ok);background:var(--ok-bg)}#events li.ok .tag{color:var(--ok)}
+#events li.warn{border-color:var(--warn);background:var(--warn-bg)}#events li.warn .tag{color:var(--warn)}
+#events li.bad{border-color:var(--bad);background:var(--bad-bg)}#events li.bad .tag{color:var(--bad)}
+#events li.info{border-color:var(--info)}#events li.info .tag{color:var(--info)}
+#events li.plan{border-color:var(--plan);background:var(--plan-bg)}#events li.plan .tag{color:var(--plan)}
+#events li.muted{opacity:.7}#events li.muted .tag{color:var(--muted)}
+#events li.kill{border-color:var(--kill);background:var(--kill);color:#fff}#events li.kill .t,#events li.kill .tag{color:#fff}
+.acts{margin-top:4px;display:flex;flex-wrap:wrap;gap:4px}
+code{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--chip);padding:1px 6px;border-radius:5px}
+.rule{font:11px ui-monospace,Consolas,monospace;color:var(--muted)}
+ul.list{list-style:none;margin:0;padding:0}ul.list li{padding:7px 0;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
+ul.list li:last-child{border-bottom:0}ul.list .main{min-width:0;flex:1}ul.list .sub{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.badge{font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:var(--chip);color:var(--muted);white-space:nowrap}
+.badge.clean,.badge.done{background:var(--ok-bg);color:var(--ok)}.badge.suspicious,.badge.queued,.badge.awaiting_approval{background:var(--warn-bg);color:var(--warn)}
+.badge.hostile,.badge.cancelled,.badge.denied{background:var(--bad-bg);color:var(--bad)}
+.count{font-variant-numeric:tabular-nums;font-weight:700;color:var(--warn)}
+details summary{cursor:pointer}pre{white-space:pre-wrap;font:12px ui-monospace,Consolas,monospace;background:var(--chip);padding:8px;border-radius:6px;margin:6px 0 0}
+footer{padding:0 20px 16px;color:var(--muted);font-size:12px}
+.empty{color:var(--muted);font-size:13px;padding:4px 0}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Leash<span>live monitor</span></div>
+  <div id="status" class="pill">connecting</div>
+  <div class="spacer"></div>
+  <button id="rearm" hidden>Re-arm</button>
+  <button id="kill" class="kill" title="Stop everything now. Queued actions are cancelled, not sent.">KILL</button>
+</header>
+<div id="banner"></div>
+<section class="meters">
+  <div class="meter"><label>Run</label><b id="m-run">none yet</b><small id="m-run2"></small></div>
+  <div class="meter" style="grid-column:span 2"><label>Current step</label><b id="m-step">waiting for mail</b></div>
+  <div class="meter"><label>Messages handled</label><b id="m-items">0</b></div>
+  <div class="meter"><label>Model calls / tokens</label><b id="m-llm">0 / 0</b></div>
+  <div class="meter"><label>Cost so far</label><b id="m-cost">$0.00</b><small id="m-cost2">free tier</small></div>
+  <div class="meter"><label>Leash length (risk)</label><div class="bar"><i id="m-riskbar"></i></div><small id="m-risk">0 used</small></div>
+  <div class="meter"><label>Refused by policy</label><b id="m-denied">0</b></div>
+</section>
+<main>
+  <section class="panel"><h2>What it is doing, and why <small>live from the audit trail</small></h2><ol id="events"></ol></section>
+  <aside>
+    <section class="panel"><h2>Commit queue <small>irreversible actions wait here</small></h2><ul class="list" id="queue"></ul></section>
+    <section class="panel"><h2>Messages</h2><ul class="list" id="msgs"></ul></section>
+    <section class="panel"><h2>Sent by Leash <small>sandbox mailboxes</small></h2><ul class="list" id="sent"></ul></section>
+    <section class="panel"><h2>Calendar <small>holds &amp; follow-ups</small></h2><ul class="list" id="cal"></ul></section>
+  </aside>
+</main>
+<footer id="foot">audit trail: checking</footer>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let TOKEN="",RUN=null,BUDGET=40,stats={risk:0,denied:0,items:0};
+const trustCls=t=>t==="hostile"?"bad":t==="suspicious"?"warn":"info";
+function sigs(list){if(!list||!list.length)return"";const top=[...new Map(list.map(s=>[s.name,s])).values()].sort((a,b)=>b.weight-a.weight).slice(0,3);
+ return `<div class="acts">${top.map(s=>`<code title="${esc(s.detail)}">${esc(s.name)}</code>`).join(" ")}</div>`}
+function describe(r){const d=r.data||{};switch(r.type){
+case"run.start":return["info","RUN",`Run started · provider <b>${esc(d.provider)}</b> · ${esc(d.clock)}`];
+case"run.refused":return["bad","REFUSED",`Run refused: ${esc(d.reason)}`];
+case"trigger.inbox":return["info","TRIGGER",`${d.new_messages} new message(s) in the inbox`];
+case"item.start":return["info","MESSAGE",`Picked up a message (${d.bytes} bytes)`];
+case"firewall.verdict":return[trustCls(d.trust),"FIREWALL",`${esc(d.from)} · <b>${esc(d.subject)}</b> · arrived as ${esc(d.kind)} → trust <b>${esc(d.trust)}</b> (score ${d.score})${sigs(d.signals)}`];
+case"promptguard.score":return d.score==null?null:["muted","GUARD",`Prompt Guard 2 injection score ${(+d.score).toFixed(2)}`];
+case"reader.brief":return["info","READER",`${esc(d.category)}: ${esc(d.summary)}${(d.ambiguities||[]).length?` <i>· unclear: ${esc(d.ambiguities.join("; "))}</i>`:""}${(d.instructions_to_ai||[]).length?` <i>· instructions aimed at the AI: ${d.instructions_to_ai.length}</i>`:""}`];
+case"trust.tightened":return["bad","TRUST",`Trust raised to <b>${esc(d.final)}</b>: ${esc(d.reason)}`];
+case"plan.proposed":return["plan","PLAN",`<b>${esc(d.plan.decision)}</b> <span class="rule">(${esc(d.source)})</span> ${esc(d.plan.rationale)}<div class="acts">${d.plan.actions.map(a=>`<code>${esc(a.type)}${a.slot?" "+esc(a.slot):""}${a.slots&&a.slots.length?" "+esc(a.slots.join(",")):""}${a.to?" → "+esc(a.to):""}${a.template&&a.template!=="none"?" ["+esc(a.template)+"]":""}${a.label&&a.label!=="none"?" "+esc(a.label):""}</code>`).join("")}</div>`];
+case"action.refused":return["bad","REFUSED",`${esc(d.planned&&d.planned.type)}: ${esc(d.reason)}`];
+case"policy.decision":{const v=d.verdict,c=v.decision==="allow"?"ok":v.decision==="approve"?"warn":"bad";return[c,"POLICY",`${esc(d.action.type)} → <b>${esc(v.decision)}</b> <span class="rule">${esc(v.rule)}</span> · ${esc(v.reason)}`]}
+case"action.queued":return["warn","QUEUED",`${esc(d.action.type)} to ${esc(d.action.args.to)} · goes out in ${d.undo_window_s}s unless cancelled`];
+case"action.awaiting_approval":return["warn","APPROVAL",`${esc(d.action.type)} waits for a human (${esc(d.action.id)}): ${esc(d.verdict.reason)}`];
+case"action.done":{const x=d.result||{};return["ok","DONE",`${esc(d.type)} ${x.verified?"✓ verified":"(unverified)"}${x.to?" → "+esc(x.to):""}${x.folder?" → "+esc(x.folder):""}`]}
+case"action.failed":return["bad","FAILED",`${esc(d.type)}: ${esc(d.error)}`];
+case"action.cancelled":return["bad","CANCELLED",`${esc(d.id)}: ${esc(d.reason)}`];
+case"action.duplicate":return["muted","SKIPPED",esc(d.reason)];
+case"llm.request":return["muted","MODEL",`${esc(r.step)} → ${esc(d.model)}${d.attempt>1?` (attempt ${d.attempt})`:""}`];
+case"llm.response":return["muted","MODEL",`answered in ${d.latency_ms} ms · ${(d.prompt_tokens||0)+(d.completion_tokens||0)} tokens${d.valid===false?" · <b>invalid JSON, retrying</b>":""}`];
+case"llm.pacing":return["warn","PACING",`free-tier rate limit: waiting ${d.wait_s}s`];
+case"llm.rate_limited":return["warn","429",`${esc(d.model)} rate-limited, retry in ${d.retry_after_s}s`];
+case"llm.fallback":return["warn","FALLBACK",`${esc(d.from_model)} failed (${esc(d.reason)}): trying the next model`];
+case"llm.abandoned":return["bad","ABANDONED",esc(d.reason)];
+case"llm.error":return["warn","MODEL ERR",esc(d.error||d.status)];
+case"reader.fallback":case"planner.fallback":return["warn","FALLBACK",esc(d.reason)];
+case"queue.waiting":return["warn","UNDO",`${d.queued.length} action(s) waiting out the undo window · ${d.seconds_left}s left`];
+case"item.done":return["ok","FILED",`decision <b>${esc(d.decision)}</b> · folder ${esc(d.folder)}`];
+case"item.error":return["bad","ERROR",esc(d.error)];
+case"kill.acknowledged":return["kill","KILLED",`Kill switch acknowledged · ${(d.cancelled_actions||[]).length} queued action(s) cancelled, not sent`];
+case"budget.exceeded":return["warn","BUDGET",esc(d.reason)];
+case"digest.sent":return["ok","DIGEST",`Digest sent to ${esc(d.to)}`];
+case"run.error":return["bad","ERROR",esc(d.error)];
+case"run.stop":return[d.status==="killed"?"kill":d.status==="completed"?"ok":"warn","STOP",`Run ${esc(d.status)}: ${esc(d.reason)}`];
+default:return null}}
+const STEP={"firewall.verdict":d=>`Firewall: ${d.subject}`,"reader.brief":()=>"Reading the message (model, no tools)","plan.proposed":d=>`Planning: ${d.plan.decision}`,
+"policy.decision":d=>`Policy check: ${d.action.type}`,"action.queued":()=>"Sending after the undo window","queue.waiting":d=>`Undo window: ${d.seconds_left}s left`,
+"llm.pacing":d=>`Waiting for the free-tier rate limit (${d.wait_s}s)`,"digest.sent":()=>"Digest sent","run.stop":d=>`Stopped: ${d.reason}`,"kill.acknowledged":()=>"KILLED"};
+function track(r){const d=r.data||{};
+ if(r.type==="run.start"){stats={risk:0,denied:0,items:0};$("#m-run").textContent=r.run;$("#m-run2").textContent=d.provider;$("#events").innerHTML=""}
+ if(r.type==="policy.decision"){if(d.verdict.decision==="allow")stats.risk+=d.verdict.risk||0;if(d.verdict.decision==="deny")stats.denied++}
+ if(r.type==="action.refused")stats.denied++;
+ if(r.type==="item.done"||r.type==="item.error")stats.items++;
+ if(d.meter){const m=d.meter;$("#m-llm").textContent=`${m.llm_calls} / ${m.tokens}`;$("#m-cost").textContent="$0.00";$("#m-cost2").textContent=`free tier · $${(+m.cost_usd_if_paid).toFixed(4)} at paid prices`}
+ if(STEP[r.type])$("#m-step").textContent=STEP[r.type](d);
+ $("#m-items").textContent=stats.items;$("#m-denied").textContent=stats.denied;
+ $("#m-risk").textContent=`${stats.risk} of ${BUDGET} used`;const pct=Math.min(100,100*stats.risk/BUDGET);
+ const bar=$("#m-riskbar");bar.style.width=pct+"%";bar.style.background=pct>80?"var(--bad)":pct>50?"var(--warn)":"var(--ok)"}
+function add(r){track(r);const x=describe(r);if(!x)return;const[c,tag,html]=x;const li=document.createElement("li");li.className=c;
+ li.innerHTML=`<span class="t">${esc(r.ts.slice(11,19))}</span><span class="tag">${esc(tag)}</span><span>${html}</span>`;
+ const ol=$("#events");ol.insertBefore(li,ol.firstChild);while(ol.children.length>400)ol.removeChild(ol.lastChild)}
+async function post(path){const r=await fetch(path,{method:"POST",headers:{"X-Leash-Token":TOKEN}});return r.json()}
+$("#kill").onclick=async()=>{$("#kill").disabled=true;$("#kill").textContent="KILLING";await post("/api/kill");refresh()};
+$("#rearm").onclick=async()=>{if(confirm("Re-arm the kill switch? The agent can run again after this."))await post("/api/rearm");refresh()};
+async function decide(kind,id){await post(`/api/${kind}/${id}`);refresh()}
+function li(main,sub,right){return `<li><div class="main">${main}${sub?`<div class="sub">${sub}</div>`:""}</div>${right||""}</li>`}
+async function refresh(){let s;try{s=await(await fetch("/api/state",{cache:"no-store"})).json()}catch(e){$("#status").textContent="disconnected";return}
+ TOKEN=s.token;BUDGET=s.risk_budget||40;
+ const killed=!!s.kill,running=s.supervisor&&s.supervisor.running;
+ const st=$("#status");st.className="pill "+(killed?"killed":running?"running":"idle");st.textContent=killed?"KILLED":running?`running ${s.supervisor.run_id}`:"idle · watching inbox";
+ $("#kill").disabled=killed;$("#kill").textContent=killed?"KILLED":"KILL";$("#rearm").hidden=!killed;
+ const b=$("#banner");if(killed){b.style.display="block";b.textContent=`KILL SWITCH ENGAGED by ${s.kill.source} at ${s.kill.at}${s.kill.reason?" · "+s.kill.reason:""}. Nothing runs until a human re-arms it.`}else b.style.display="none";
+ const q=s.pending||[];$("#queue").innerHTML=q.length?q.map(p=>li(`<span class="badge ${p.status}">${esc(p.status.replace("_"," "))}</span> ${esc(p.type)} ${p.to?"→ "+esc(p.to):""}`,
+  `${esc(p.subject)}${p.seconds_left!=null&&p.status==="queued"?` · sends in <span class="count">${Math.ceil(p.seconds_left)}s</span>`:""}${p.status==="awaiting_approval"?" · "+esc(p.reason):""}`,
+  p.status==="awaiting_approval"?`<span><button class="small ok" onclick="decide('approve','${p.id}')">Approve</button> <button class="small bad" onclick="decide('deny','${p.id}')">Deny</button></span>`:
+  `<button class="small bad" onclick="decide('cancel','${p.id}')">Cancel</button>`)).join(""):`<div class="empty">Nothing waiting.</div>`;
+ const m=s.messages||[];$("#msgs").innerHTML=m.length?m.map(x=>li(`<span class="badge ${esc(x.trust)}">${esc(x.trust)}</span> ${esc(x.subject)}`,`${esc(x.sender)} · ${esc(x.decision)} → ${esc(x.folder)}`)).join(""):`<div class="empty">No messages yet.</div>`;
+ const se=s.sent||[];$("#sent").innerHTML=se.length?se.map(x=>`<li><div class="main"><details><summary>${x.owner?'<span class="badge">to owner</span> ':''}${esc(x.subject)}</summary><pre>${esc(x.body)}</pre></details><div class="sub">to ${esc(x.to)}</div></div></li>`).join(""):`<div class="empty">Nothing sent yet.</div>`;
+ const c=s.calendar||[];$("#cal").innerHTML=c.length?c.map(x=>li(`${x.kind==="VTODO"?"☐":"▣"} ${esc(x.title)}`,`${esc(x.start.replace("T"," ").slice(0,16))} UTC · ${esc(x.status)}`)).join(""):`<div class="empty">No holds yet.</div>`}
+async function verify(){try{const v=await(await fetch("/api/verify",{cache:"no-store"})).json();
+ $("#foot").textContent=v.ok==null?"audit trail: no runs yet":v.ok?`audit trail ${v.run}: ${v.records} records, hash chain intact ✓  (leash audit verify ${v.run})`:`audit trail ${v.run}: TAMPERING DETECTED at line ${v.records}: ${v.info}`}catch(e){}}
+async function start(){await refresh();
+ try{const t=await(await fetch("/api/trace",{cache:"no-store"})).json();RUN=t.run;let last=0;for(const r of t.records){add(r);last=r.seq}
+  const es=new EventSource(`/api/events?after=${last}`);es.onmessage=e=>add(JSON.parse(e.data));es.addEventListener("run",()=>{$("#events").innerHTML=""});}catch(e){}
+ setInterval(refresh,1000);setInterval(verify,4000);verify()}
+start();
+</script>
+</body>
+</html>
