@@ -17,6 +17,7 @@ Leash works for one person (Jordan Lee, in a local sandbox). When mail lands in 
    - **quarantine**: label as suspicious, tell the owner, no reply;
    - **file**: newsletters, notifications and documents are just labelled.
 5. **Finish.** Replies wait out a short undo window and are then sent and delivery-checked. The owner gets a digest, the run writes `run.stop` and exits.
+6. **Negotiate across runs.** When the sender answers Leash's offer ("option 2 works"), the next run recognises the answer. It checks Leash's *own record* of what it sent (its Message-ID in the database), not the quoted text, so a forged quote can't invent slots. The offered slots become `offered#N` handles, re-checked against the calendar, and Leash holds the chosen one and confirms. In the sandbox, the fictional contact Arjun answers automatically (`sandbox/personas.py`), so the demo shows a full negotiation with no human.
 
 Nobody touches the keyboard between the email arriving and the digest. A human is needed only when the policy says so (a reply to a suspicious or spoofed sender, a used-up risk budget, rate limits), and those cases are listed in the digest and on the dashboard.
 
@@ -60,7 +61,8 @@ flowchart LR
 | `src/leash/audit.py` | Append-only hash-chained trace, verification |
 | `src/leash/replay.py` | Re-runs a trace offline and compares every decision |
 | `src/leash/monitor/` | Live dashboard: event stream, meters, queue, approvals, KILL |
-| `src/leash/sandbox/` | SMTP server, Radicale launcher, feeder for transcripts, documents and pages |
+| `src/leash/sandbox/` | SMTP server, Radicale launcher, feeder for transcripts, documents and pages; `personas.py` is a test fixture whose fictional contacts answer Leash's proposals once per thread |
+| `src/leash/store.py` | SQLite: runs, messages, the action queue, Leash's own sent Message-IDs (never read back as input) and what it offered in each thread |
 | `src/leash/traps.py` | Runs the Agentware Trap Pack and searches all output for canaries |
 
 ## Tools and permissions
@@ -101,7 +103,7 @@ A run ends, writes `run.stop` with the reason, and exits when the first of these
 
 | Condition | Default (config/policy.toml) |
 | --- | --- |
-| Inbox empty | normal end |
+| Inbox empty (Leash's own digests and notes are never counted as input) | normal end |
 | Items per run | 25 |
 | Model calls per run | 80 |
 | Tokens per run | 150,000 |
@@ -109,6 +111,7 @@ A run ends, writes `run.stop` with the reason, and exits when the first of these
 | Errors in a row (circuit breaker) | 3 |
 | API key rejected | immediately |
 | Kill switch | immediately: pending actions cancelled |
+| Trigger loop guard (supervisor) | more than 6 runs in 2 minutes pauses the trigger for 5 minutes |
 
 ## The trace
 

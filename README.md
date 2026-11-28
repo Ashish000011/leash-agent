@@ -52,6 +52,8 @@ Open **http://127.0.0.1:8765** to watch it work. The demo inbox covers five case
 - a look-alike phishing mail asking for gift cards and the board PIN, which is quarantined;
 - a security newsletter quoting an attack, which is just filed.
 
+A few seconds later, the sandbox contact "Arjun" answers the offer with "option 2 works for me". A **second run starts by itself**, recognises its own earlier offer, books option 2 and confirms. That's a complete negotiation with no human.
+
 Then try these:
 
 | Try | Command |

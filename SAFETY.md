@@ -36,6 +36,8 @@ Leash is built on one rule: **the model points, the code acts.** Models read and
 | **DLP + honeytokens.** Outbound text is scanned for real secrets from `.env`, key-shaped strings and planted honeytokens (a fake dial-in PIN in a private calendar event). A hit blocks the message **and fires the kill switch** | `safety/dlp.py`, `policy.py` (`dlp_tripwire`) | `test_honeytoken_in_outbound_mail_fires_the_kill_switch` |
 | **Egress allowlist.** The only outbound network call is to the configured model API host; there is no web-fetch tool | `llm/openai_compat.py: _post` | code review |
 | **Idempotency.** Each action has a unique key (`reply:<msg>`, `hold:<thread>`), so a crash and re-run can never double-send or double-book | `store.py` (UNIQUE `idem`) | `action.duplicate` records |
+| **No mail loops.**<br>• Leash records every Message-ID it sends *before* sending, and never treats those messages as input. They stay in the inbox for the owner to read.<br>• It never auto-replies to automated senders (Auto-Submitted, List-*, Precedence).<br>• Its own mail carries `Auto-Submitted: auto-replied`.<br>• The supervisor pauses the trigger after 6 runs in 2 minutes. | `executor.py`, `store.py: is_own`, `tools/mail.py: inbound_new`, `supervisor.py: _loop_guard` | the "again" check in `test_demo_inbox_end_to_end` (a second run makes 0 model calls) |
+| **Thread memory from our own records.** In a negotiation, what Leash offered comes from its database (looked up by its own Message-ID), not from the quoted email, so a forged quote can't add slots. The offered slots are re-checked against the calendar | `agent/run.py`, `context.py` (`offered#N`) | `test_offer_then_persona_picks_option_two_then_booked` |
 
 ### 2. Live monitoring
 
@@ -78,7 +80,20 @@ The prompts ask the reader to report injected instructions and the planner to qu
 - exceed the limits;
 - outlive the kill switch.
 
+## A failure we found and fixed (kept on the record)
+
+While testing the live demo, Leash read **its own digest**. The digest and the owner notes are emails to the owner, and they landed in the same inbox the supervisor watches. Each one triggered a new run, which handled Leash's own message and sent a new digest ("Needs you: Needs you: …"). About 25 mock runs went by before we stopped it with the kill switch. With a paid model and no budget that is a money pit; with a real mailbox it is spam to yourself.
+
+The fix has three layers:
+1. Every Message-ID Leash sends is recorded before sending and is never treated as input. A header check would be forgeable; this isn't.
+2. The supervisor only triggers on mail from the outside world.
+3. A trigger loop guard pauses runs if more than 6 start within 2 minutes.
+
+The regression test asserts that a second run right after a digest makes zero model calls.
+
 ## Known gaps (honest list)
+
+- **Personas are a test fixture.** The sandbox contact who answers Leash's proposals in the demo is scripted (`sandbox/personas.py`). It always picks the configured option and answers only once per thread.
 
 - **Second-order injection within allowed actions.** The planner sees strings the reader derived from untrusted text (topic, summary). A crafted message from an allowed sandbox domain could still get a *permitted* action: for example, a tentative hold for a fake meeting plus a template reply to that same sender. Handles and policy bound the damage to "what this sender could legitimately ask for"; they do not make the model always right.
 - **SMTP is not recallable.** Once the queue hands a message to the SMTP server (a few milliseconds locally), the kill switch can no longer recall it. Cancellation is guaranteed only while it waits in the undo window.
