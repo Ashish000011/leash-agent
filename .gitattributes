@@ -1,0 +1,7 @@
+# Keep test inputs and traces byte-for-byte identical on every OS.
+* text=auto
+*.eml -text
+*.jsonl -text
+trap-pack/** -text
+traces/** -text
+tests/trap-pack/** -text
