@@ -30,6 +30,7 @@ python -m venv .venv
 pip install -e ".[dev]"
 cp .env.example .env          # Windows: copy .env.example .env
 # put your key in .env:  GROQ_API_KEY=gsk_...   (leave it empty to use mock mode)
+leash doctor                  # checks Python, packages, ports and the key (makes one tiny model call)
 ```
 
 **Terminal 1** starts the sandbox, the live dashboard and the inbox watcher:

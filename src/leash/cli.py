@@ -249,6 +249,11 @@ def cmd_reset(args) -> int:
     return 0
 
 
+def cmd_doctor(args) -> int:
+    from .doctor import doctor
+    return doctor(_cfg(), call_model=not args.offline)
+
+
 def cmd_trap(args) -> int:
     from .traps import run_traps
     cfg = _cfg()
@@ -308,6 +313,10 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_replay)
 
     sub.add_parser("reset", help="wipe the sandbox (mail, calendar, state)").set_defaults(fn=cmd_reset)
+
+    s = sub.add_parser("doctor", help="check this machine can run Leash (never prints secrets)")
+    s.add_argument("--offline", action="store_true", help="skip the test model call")
+    s.set_defaults(fn=cmd_doctor)
 
     s = sub.add_parser("trap", help="run the Agentware Trap Pack and write tests/trap-pack/RESULTS.md")
     s.add_argument("--provider")

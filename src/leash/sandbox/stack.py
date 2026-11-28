@@ -62,12 +62,16 @@ class SandboxStack:
     def start(self, seed: bool = True, today: date | None = None) -> None:
         self.cfg.paths.runtime.mkdir(parents=True, exist_ok=True)
         self.store.box(self.cfg.owner_email)
-        self.radicale.start()
-        created = self.calendar.ensure_calendar()
-        if created and seed:
-            n = seed_calendar(self.cfg, self.calendar, today)
-            self.log(f"[caldav] new calendar seeded with {n} busy blocks")
-        self.smtp.start()
+        try:
+            self.radicale.start()
+            created = self.calendar.ensure_calendar()
+            if created and seed:
+                n = seed_calendar(self.cfg, self.calendar, today)
+                self.log(f"[caldav] new calendar seeded with {n} busy blocks")
+            self.smtp.start()
+        except Exception:
+            self.stop()  # never leave a half-started sandbox behind
+            raise
         self.log(f"[sandbox] SMTP on {self.cfg.host}:{self.cfg.port('smtp')}, "
                  f"CalDAV on http://{self.cfg.host}:{self.cfg.port('caldav')}/")
 
