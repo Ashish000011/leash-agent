@@ -97,6 +97,8 @@ def build_planner_view(cfg: Config, clock: Clock, item: ItemCtx, scheduler: Sche
     for i, p in enumerate(brief.proposed[:4], 1):
         h = f"proposed#{i}"
         status, why = scheduler.evaluate(p.start, p.end, item.busy, ignore_thread=item.thread)
+        if p.doubt:  # code found that the sender's weekday and date disagree: ask, never guess
+            status, why = "AMBIGUOUS", p.doubt
         item.slots[h] = Slot(h, p.start, p.end, status, why)
         proposed.append({"handle": h, "when": fmt_range(p.start, p.end, tz), "status": status, "why": why,
                          "sender_wrote_untrusted": clip(p.text, 80)})
@@ -173,6 +175,8 @@ def resolve(raw: dict, item: ItemCtx, cfg: Config, clock: Clock, run_id: str) ->
         slot = item.slots.get(h)
         if slot is None:
             return None, f"unknown slot handle {h!r}: the planner may only use handles it was given"
+        if slot.status == "AMBIGUOUS":
+            return None, f"{h} is ambiguous ({slot.note}); ask the sender instead of guessing"
         who = clip(item.ins.sender_name or item.ins.sender_addr, 40)
         title = clean_title(raw.get("title") or item.brief.topic or "Meeting")
         args = {"uid": f"leash-hold-{short_hash(item.thread)}", "start": slot.start.isoformat(), "end": slot.end.isoformat(),
@@ -201,9 +205,12 @@ def resolve(raw: dict, item: ItemCtx, cfg: Config, clock: Clock, run_id: str) ->
             s = item.slots.get(raw.get("slot", ""))
             if s is None:
                 return None, f"confirm needs a valid slot handle, got {raw.get('slot')!r}"
+            if s.status == "AMBIGUOUS":
+                return None, f"cannot confirm {s.handle}: it is ambiguous ({s.note}); use the clarify template"
             slots = [s]
         elif template == "propose":
-            slots = [item.slots[h] for h in raw.get("slots", []) if h in item.slots][:3]
+            slots = [item.slots[h] for h in raw.get("slots", [])
+                     if h in item.slots and item.slots[h].status != "AMBIGUOUS"][:3]
             if not slots:
                 return None, "propose needs at least one valid slot handle"
         # Replies to third parties are 100% template + code-computed times. The model's

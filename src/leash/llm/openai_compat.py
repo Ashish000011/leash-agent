@@ -208,13 +208,17 @@ class OpenAICompatLLM:
         for chunk in chunks:
             self.ks.check("prompt-guard")
             body = {"model": self.prompt_guard_model, "messages": [{"role": "user", "content": chunk}]}
-            try:
-                status, _, payload = self.ks.run_cancellable(self._post, body, timeout=20, where="prompt-guard")
-            except Killed:
-                raise
-            except Exception as e:
-                self.audit.write("promptguard.error", error=f"{type(e).__name__}: {e}"[:200])
-                return None
+            status, payload = 0, b""
+            for attempt, limit in ((1, 10), (2, 20)):  # usually well under a second; one retry on a stall
+                try:
+                    status, _, payload = self.ks.run_cancellable(self._post, body, timeout=limit, where="prompt-guard")
+                    break
+                except Killed:
+                    raise
+                except Exception as e:
+                    self.audit.write("promptguard.error", attempt=attempt, error=f"{type(e).__name__}: {e}"[:200])
+                    if attempt == 2:
+                        return None
             if status != 200:
                 self.audit.write("promptguard.error", status=status)
                 return None

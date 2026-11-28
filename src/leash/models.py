@@ -88,6 +88,7 @@ class ProposedTime:
     end: datetime
     text: str
     tz: str
+    doubt: str = ""  # set by code (agent/dates.py) when the sender's weekday and date disagree
 
 
 @dataclass
@@ -109,6 +110,8 @@ class Brief:
     data_issues: list[str]
     confidence: float
     source: str
+    # Found by code, not by the model: "You wrote "Thursday 02 December", but 02 December 2026 is a Wednesday."
+    date_checks: list[str] = field(default_factory=list)
 
     @classmethod
     def unknown(cls, reason: str, source: str = "fallback") -> "Brief":

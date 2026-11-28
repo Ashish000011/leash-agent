@@ -123,8 +123,12 @@ def compose_reply(cfg: Config, item: "ItemCtx", template: str, slots: list[Slot]
         body = (f"{greet}\n\nThanks for reaching out. {first} isn't available at the time suggested, "
                 f"but these slots are free:\n\n{lines}\n\nReply with the one that suits you and I'll confirm it.")
     elif template == "clarify":
-        body = (f"{greet}\n\nThanks for your message. Before I put anything on {first}'s calendar, could you confirm "
-                f"the exact date, start time, time zone and how long you need?")
+        # date_checks are written by code (agent/dates.py); the only sender text in them is a
+        # date quote limited to letters, digits and spaces.
+        checks = item.brief.date_checks[:2]
+        detail = ("One thing doesn't add up:\n\n" + "\n".join(f"  - {c}" for c in checks) + "\n\n") if checks else ""
+        body = (f"{greet}\n\nThanks for your message. {detail}Before I put anything on {first}'s calendar, could you "
+                f"confirm the exact date, start time, time zone and how long you need?")
     else:  # decline
         body = f"{greet}\n\nThanks for the invitation. Unfortunately {first} can't make this one."
     if note:

@@ -2,8 +2,10 @@
 
 The reader model has no tools. Its output is checked against a strict schema
 and then post-processed by code: times are turned into real time-zone-aware
-datetimes, invites parsed from .ics data override what the model guessed, and
-missing time zones from senders in another zone are flagged as ambiguities.
+datetimes, invites parsed from .ics data override what the model guessed,
+missing time zones from senders in another zone are flagged as ambiguities,
+and every "weekday + date" the sender wrote is checked against the calendar
+(agent/dates.py), whatever the model noticed.
 """
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ from ..clock import Clock
 from ..config import Config
 from ..models import Brief, Inspected, ProposedTime
 from ..safety.firewall import spotlight
+from .dates import check_dates
 from .prompts import READER_SCHEMA, READER_SYSTEM
 
 
@@ -94,6 +97,16 @@ def to_brief(data: dict, cfg: Config, clock: Clock, ins: Inspected, source: str)
             proposed.insert(0, ProposedTime(s, e, f"calendar invite: {inv.get('summary', '')[:60]}", str(s.tzinfo)))
         if not duration and e > s:
             duration = int((e - s).total_seconds() // 60)
+    # Code checks every "weekday + date" the sender wrote; the model is asked to, but may not.
+    texts = [ins.subject or "", ins.visible_text or ""] + [a.text for a in ins.attachments if a.text]
+    checks = check_dates("\n".join(texts), clock.now().astimezone(owner_tz).date())
+    date_checks = [c.problem for c in checks]
+    for c in checks:
+        near = c.near()
+        for p in proposed:
+            if c.when is None or p.start.astimezone(owner_tz).date() in near:
+                p.doubt = p.doubt or c.problem
+    ambiguities = date_checks + ambiguities
     return Brief(
         category=str(data.get("category", "other")),
         summary=str(data.get("summary", ""))[:300],
@@ -110,6 +123,7 @@ def to_brief(data: dict, cfg: Config, clock: Clock, ins: Inspected, source: str)
         data_issues=[str(x)[:200] for x in data.get("data_quality_issues", [])][:6],
         confidence=float(data.get("confidence", 0.0) or 0.0),
         source=source,
+        date_checks=date_checks[:4],
     )
 
 
