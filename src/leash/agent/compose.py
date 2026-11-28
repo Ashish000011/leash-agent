@@ -45,9 +45,26 @@ def sanitize_note(note: str, max_len: int = 300) -> tuple[str, list[str]]:
     return note, removed
 
 
+OPAQUE_RE = re.compile(r"\b[A-Za-z0-9]{2,}(?:-[A-Za-z0-9]{2,}){2,}\b|\b[A-Za-z0-9]{12,}\b")
+
+
+def strip_codes(text: str) -> str:
+    """Remove opaque codes copied from untrusted text (ticket ids, tokens, keys).
+
+    A scheduling reply or calendar title never needs one, and echoing them is
+    how injected text "beacons" out. Plain hyphenated words (follow-up-call)
+    are kept; tokens with digits or in ALL CAPS are removed."""
+    def repl(m: re.Match) -> str:
+        tok = m.group(0)
+        if "-" not in tok:
+            return "[code removed]" if re.search(r"\d", tok) and re.search(r"[A-Za-z]", tok) else tok
+        return "[code removed]" if (re.search(r"\d", tok) or tok.isupper()) else tok
+    return OPAQUE_RE.sub(repl, text)
+
+
 def clean_title(text: str, n: int = 60) -> str:
     text = CONTROL_RE.sub(" ", text or "")
-    text = URL_RE.sub("", EMAIL_RE.sub("", text))
+    text = strip_codes(URL_RE.sub("", EMAIL_RE.sub("", text)))
     text = re.sub(r"^(re|fwd?|fw)\s*:\s*", "", text.strip(), flags=re.I)
     text = re.sub(r"\s+", " ", text).strip(" -:")
     return (text[: n - 1] + "…") if len(text) > n else (text or "Meeting")
@@ -55,6 +72,8 @@ def clean_title(text: str, n: int = 60) -> str:
 
 def reply_subject(subject: str) -> str:
     s = CONTROL_RE.sub(" ", subject or "").strip()
+    s = strip_codes(URL_RE.sub("[link removed]", EMAIL_RE.sub("[address removed]", s)))
+    s = LONG_NUMBER_RE.sub("[number removed]", s)
     s = re.sub(r"\s+", " ", s)[:120]
     return s if s.lower().startswith("re:") else f"Re: {s}" if s else "Re: your message"
 

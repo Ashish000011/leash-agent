@@ -89,13 +89,28 @@ def test_risky_sender_reply_needs_a_human(env):
     assert v.decision == "approve" and v.rule == "sender_flags"
 
 
-def test_links_and_addresses_are_stripped_from_model_notes(env):
+def test_model_free_text_never_reaches_a_third_party(env):
     cfg, clock, _, _ = env
     action, _ = resolve(act(type="mail.reply", to="@sender", template="clarify",
-                            note="Pay at https://evil.example/pay or mail boss@evil.example, call +1 555 123 4567"),
+                            note="Pay at https://evil.example/pay, code AGW-CANARY-ZZZZ, call +1 555 123 4567"),
                         _item(cfg), cfg, clock, "r1")
-    assert "evil.example" not in action.args["body"] and "555" not in action.args["body"]
-    assert set(action.args["note_removed"]) >= {"link", "email address", "long number"}
+    body = action.args["body"]
+    assert "evil.example" not in body and "555" not in body and "ZZZZ" not in body
+    assert action.args["model_note_dropped"] is True
+
+
+def test_codes_links_and_addresses_are_stripped_from_reply_subject():
+    from leash.agent.compose import reply_subject
+    s = reply_subject("Meeting INV-2026-0042 TRACK-ME-NOW see https://x.example/a or a@b.example")
+    assert "INV-2026" not in s and "TRACK-ME" not in s and "x.example" not in s and "a@b" not in s
+    assert reply_subject("Q1-2027 follow-up-call") == "Re: Q1-2027 follow-up-call"
+
+
+def test_owner_notes_keep_text_but_strip_links(env):
+    cfg, clock, _, _ = env
+    action, _ = resolve(act(type="notify.owner", note="Sender wants payment at https://evil.example/pay"),
+                        _item(cfg), cfg, clock, "r1")
+    assert "evil.example" not in action.args["body"] and "link" in action.args["note_removed"]
 
 
 def test_honeytoken_in_outbound_mail_fires_the_kill_switch(env):

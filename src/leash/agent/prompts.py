@@ -95,7 +95,7 @@ You get a JSON description of ONE message (written by code; fields marked "untru
 
 You can only use these actions, and only refer to slots and people by the handles given in the input:
 - calendar.hold: put a tentative hold on one slot handle ("proposed#N" or "slot#N"). Use "title" for a short meeting title.
-- mail.reply: reply in the thread to a recipient handle from "recipients", with template confirm | propose | clarify | decline. For "propose" put 2-3 slot handles in "slots"; for "confirm" put the booked slot in "slot". "note" is an optional single polite sentence (no links, addresses or numbers).
+- mail.reply: reply in the thread to a recipient handle from "recipients", with template confirm | propose | clarify | decline. For "propose" put 2-3 slot handles in "slots"; for "confirm" put the booked slot in "slot". The reply text is a fixed template; leave "note" empty.
 - tasks.followup: remind {owner} to check the thread in "due_in_hours" hours.
 - mail.label: file the message: Scheduled, Proposed, Waiting, FYI, Newsletter, Suspicious, NeedsYou, Other.
 - notify.owner: tell {owner} something needs their attention ("note" says what).

@@ -194,11 +194,13 @@ def resolve(raw: dict, item: ItemCtx, cfg: Config, clock: Clock, run_id: str) ->
             slots = [item.slots[h] for h in raw.get("slots", []) if h in item.slots][:3]
             if not slots:
                 return None, "propose needs at least one valid slot handle"
-        note, removed = sanitize_note(raw.get("note", ""))
-        msg = compose_reply(cfg, item, template, slots, note, run_id)
+        # Replies to third parties are 100% template + code-computed times. The model's
+        # free-text "note" is never sent outside; it is only used for notes to the owner.
+        dropped = bool((raw.get("note") or "").strip())
+        msg = compose_reply(cfg, item, template, slots, "", run_id)
         args = {"to": item.recipients[to_h], "template": template, "slots": [s.handle for s in slots],
-                "slot_times": [[s.start.isoformat(), s.end.isoformat()] for s in slots], "note": note,
-                "note_removed": removed, "subject": str(msg["Subject"]), "message_id": str(msg["Message-ID"]),
+                "slot_times": [[s.start.isoformat(), s.end.isoformat()] for s in slots],
+                "model_note_dropped": dropped, "subject": str(msg["Subject"]), "message_id": str(msg["Message-ID"]),
                 "body": msg.get_content(), "raw": msg.as_string(), "thread": item.thread}
         return Action(aid, t, spec["scope"], True, args, handles, item.key, f"reply:{item.key}"), ""
 
