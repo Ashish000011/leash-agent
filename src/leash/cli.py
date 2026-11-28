@@ -33,6 +33,17 @@ def _trace_path(cfg: Config, target: str) -> Path:
                  cfg.paths.root / "traces" / f"{target}.jsonl"):
         if cand.is_file():
             return cand
+    # A short id: any unique part of a run id, such as its last 4 characters.
+    matches: dict[str, Path] = {}
+    for base in (cfg.paths.runs, cfg.paths.root / "traces"):
+        if base.is_dir():
+            for d in sorted(base.iterdir()):
+                if d.is_dir() and target in d.name and (d / "trace.jsonl").is_file():
+                    matches.setdefault(d.name, d / "trace.jsonl")
+    if len(matches) == 1:
+        return next(iter(matches.values()))
+    if matches:
+        raise SystemExit(f"{target!r} matches {len(matches)} runs ({', '.join(list(matches)[:6])}); use more characters")
     raise SystemExit(f"no trace found for {target!r}")
 
 
@@ -127,7 +138,7 @@ def cmd_deliver(args) -> int:
 def cmd_demo(args) -> int:
     from .demo import deliver_demo
     cfg = _cfg()
-    for line in deliver_demo(cfg, _clock(cfg, args.now)):
+    for line in deliver_demo(cfg, _clock(cfg, args.now), wave=args.wave):
         print(line)
     return 0
 
@@ -290,7 +301,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--as", dest="kind", default="auto", choices=["auto", "email", "voicemail", "document", "webpage"])
     s.set_defaults(fn=cmd_deliver)
 
-    s = sub.add_parser("demo", help="deliver the demo inbox (5 messages)")
+    s = sub.add_parser("demo", help="deliver the demo inbox (wave 1: five messages; wave 2: three more, for the kill switch)")
+    s.add_argument("--wave", type=int, choices=[1, 2], default=1,
+                   help="1: the five-message demo inbox; 2: three more requests, to press KILL while their replies wait")
     s.add_argument("--now")
     s.set_defaults(fn=cmd_demo)
 
@@ -307,11 +320,11 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("audit", help="verify or print a run's hash-chained trace")
     s.add_argument("what", choices=["verify", "show"])
-    s.add_argument("target", help="run id or path to trace.jsonl")
+    s.add_argument("target", help="run id (or any unique part of it, e.g. its last 4 characters) or path to trace.jsonl")
     s.set_defaults(fn=cmd_audit)
 
     s = sub.add_parser("replay", help="re-run a recorded trace offline and compare the decisions")
-    s.add_argument("target")
+    s.add_argument("target", help="run id (or any unique part of it) or path to trace.jsonl")
     s.set_defaults(fn=cmd_replay)
 
     sub.add_parser("reset", help="wipe the sandbox (mail, calendar, state)").set_defaults(fn=cmd_reset)

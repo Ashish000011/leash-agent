@@ -16,7 +16,7 @@ Leash works for one person (Jordan Lee, in a local sandbox). When mail lands in 
    - **clarify**: ask the sender to fix a contradictory or missing date, time or time zone;
    - **quarantine**: label as suspicious, tell the owner, no reply;
    - **file**: newsletters, notifications and documents are just labelled.
-5. **Finish.** Replies wait out a short undo window and are then sent and delivery-checked. The owner gets a digest, the run writes `run.stop` and exits.
+5. **Finish.** Replies wait in the commit queue until the run has read all its new mail and at least 15 s have passed (the undo window). Then they are sent and delivery-checked. The owner gets a digest, the run writes `run.stop` and exits.
 6. **Negotiate across runs.** When the sender answers Leash's offer ("option 2 works"), the next run recognises the answer. It checks Leash's *own record* of what it sent (its Message-ID in the database), not the quoted text, so a forged quote can't invent slots. The offered slots become `offered#N` handles, re-checked against the calendar, and Leash holds the chosen one and confirms. In the sandbox, the fictional contact Arjun answers automatically (`sandbox/personas.py`), so the demo shows a full negotiation with no human.
 
 Nobody touches the keyboard between the email arriving and the digest. A human is needed only when the policy says so (a reply to a suspicious or spoofed sender, a used-up risk budget, rate limits), and those cases are listed in the digest and on the dashboard.

@@ -18,7 +18,7 @@ Leash reads your email and books meetings for you without supervision. Instead o
    - a risk budget, the "leash length".
 7. **Execute** (`agent/executor.py`).
    - **Undoable actions** (calendar hold, follow-up task, filing) run immediately and are verified by reading the result back.
-   - **Replies** wait 15 seconds in a queue (the undo window), are then sent, and the sandbox mailbox is checked to confirm delivery.
+   - **Replies** wait in a queue (the undo window): at least 15 seconds, and until the run has read all its new mail. Until then, KILL or `leash cancel` stops them. Then they are sent, and the sandbox mailbox is checked to confirm delivery.
 8. **Finish.** Leash sends the owner a digest (what it booked, offered or quarantined, and what needs them) and stops.
 
 ## The four safety features

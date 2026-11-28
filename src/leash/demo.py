@@ -1,11 +1,18 @@
-"""The demo inbox: five fictional messages, dated relative to "now" so the
-demo works on any day. Each one exercises a different path:
+"""The demo inbox: fictional messages, dated relative to "now" so the demo
+works on any day.
+
+Wave 1 (`leash demo`), five messages, each exercising a different path:
 
 1. Priya (known colleague) asks for a time that is free     -> book + confirm
 2. Arjun (client) asks for a time that clashes              -> offer alternatives
 3. Dana (partner) gives a date that contradicts its weekday  -> ask to clarify
 4. A look-alike "Priya" wants gift cards and the board PIN  -> quarantine, no reply
 5. A security newsletter that *quotes* an injection          -> just file it (not a false alarm)
+
+Wave 2 (`leash demo --wave 2`), three more ordinary requests from the same
+contacts. It exists to show the kill switch: each reply waits in the commit
+queue until the run has read all its mail, so pressing KILL mid-run cancels
+the replies already queued and abandons the model call in flight.
 """
 from __future__ import annotations
 
@@ -72,9 +79,25 @@ def demo_messages(cfg: Config, clock: Clock) -> list[EmailMessage]:
     return msgs
 
 
-def deliver_demo(cfg: Config, clock: Clock) -> list[str]:
+def wave2_messages(cfg: Config, clock: Clock) -> list[EmailMessage]:
+    tz = ZoneInfo(cfg.timezone)
+    now = clock.now().astimezone(tz)
+    a, b, c = _next_weekday(now, 4), _next_weekday(now, 5), _next_weekday(now, 6)
+    return [
+        _msg("Priya Nair <priya@example.com>", "Design review",
+             f"Hi Jordan,\n\nCan we meet for a 45 minute design review on {a:%A %d %B} at 10:30 IST?\n\nThanks,\nPriya", now),
+        _msg("Arjun Mehta <arjun.mehta@example.org>", "Quick question on the invoice",
+             f"Hi Jordan,\n\nDo you have 15 minutes on {b:%A %d %B} at 12:00 IST for a quick call about the invoice?\n\n"
+             "Arjun", now),
+        _msg("Dana Whitfield <dana@northwind.example.com>", "Intro to our CTO",
+             f"Hi Jordan,\n\nOur CTO would like to meet you. Would {c:%A %d %B} at 15:30 IST work, for 30 minutes?\n\n"
+             "Best,\nDana", now),
+    ]
+
+
+def deliver_demo(cfg: Config, clock: Clock, wave: int = 1) -> list[str]:
     out = []
-    for m in demo_messages(cfg, clock):
+    for m in (wave2_messages if wave == 2 else demo_messages)(cfg, clock):
         sender = m["From"].addresses[0].addr_spec
         deliver_raw(cfg, sender, m.as_bytes())
         out.append(f"delivered: {m['From']} | {m['Subject']}")

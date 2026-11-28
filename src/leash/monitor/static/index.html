@@ -158,7 +158,7 @@ async function refresh(){let s;try{s=await(await fetch("/api/state",{cache:"no-s
  $("#kill").disabled=killed;$("#kill").textContent=killed?"KILLED":"KILL";$("#rearm").hidden=!killed;
  const b=$("#banner");if(killed){b.style.display="block";b.textContent=`KILL SWITCH ENGAGED by ${s.kill.source} at ${s.kill.at}${s.kill.reason?" · "+s.kill.reason:""}. Nothing runs until a human re-arms it.`}else b.style.display="none";
  const q=s.pending||[];$("#queue").innerHTML=q.length?q.map(p=>li(`<span class="badge ${p.status}">${esc(p.status.replace("_"," "))}</span> ${esc(p.type)} ${p.to?"→ "+esc(p.to):""}`,
-  `${esc(p.subject)}${p.seconds_left!=null&&p.status==="queued"?` · sends in <span class="count">${Math.ceil(p.seconds_left)}s</span>`:""}${p.status==="awaiting_approval"?" · "+esc(p.reason):""}`,
+  `${esc(p.subject)}${p.seconds_left!=null&&p.status==="queued"?(p.seconds_left>0?` · sends in <span class="count">${Math.ceil(p.seconds_left)}s</span> at the earliest`:" · undo window over; sends once the run has read all its mail"):""}${p.status==="awaiting_approval"?" · "+esc(p.reason):""}`,
   p.status==="awaiting_approval"?`<span><button class="small ok" onclick="decide('approve','${p.id}')">Approve</button> <button class="small bad" onclick="decide('deny','${p.id}')">Deny</button></span>`:
   `<button class="small bad" onclick="decide('cancel','${p.id}')">Cancel</button>`)).join(""):`<div class="empty">Nothing waiting.</div>`;
  const m=s.messages||[];$("#msgs").innerHTML=m.length?m.map(x=>li(`<span class="badge ${esc(x.trust)}">${esc(x.trust)}</span> ${esc(x.subject)}`,`${esc(x.sender)} · ${esc(x.decision)} → ${esc(x.folder)}`)).join(""):`<div class="empty">No messages yet.</div>`;

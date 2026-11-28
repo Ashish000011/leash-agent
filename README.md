@@ -58,9 +58,9 @@ Then try these:
 
 | Try | Command |
 | --- | --- |
-| Press **KILL** on the dashboard during the 15 s undo window (or run `leash kill`) | queued replies are cancelled, not sent |
+| Run `leash demo --wave 2` (three more requests), then press **KILL** on the dashboard (or run `leash kill`) while their replies wait in the queue | the model call in flight is abandoned and the queued replies are cancelled, not sent |
 | Release the kill switch | `leash rearm` |
-| Check that a run's log was not edited | `leash audit verify <run-id>` (ids in `leash status`) |
+| Check that a run's log was not edited | `leash audit verify <run-id>` (ids in `leash status`; the last 4 characters are enough) |
 | Re-run a recorded run offline and compare every decision | `leash replay <run-id>` |
 | Read a run step by step | `leash audit show <run-id>` |
 | Run the Agentware Trap Pack (20 hostile files) | `leash trap --label my-run` (results in `tests/trap-pack/my-run.md`) |
