@@ -1,0 +1,39 @@
+# How Leash works: one page
+
+## The idea in one sentence
+Leash reads your email and books meetings for you without supervision. Instead of trusting the AI model to behave, it never lets the model *do* anything: the model only reads and suggests, and plain Python code decides and acts.
+
+## What happens when an email arrives
+
+1. **Trigger.** The *supervisor* (`supervisor.py`) checks the inbox folder 10 times a second. When new mail appears, it starts one *worker* process that runs the agent once.
+2. **Firewall** (`safety/firewall.py`). The email is parsed and cleaned. We keep only the text a human would see: hidden HTML (white text, `display:none`, comments) and invisible Unicode characters are removed and *reported*. The firewall scores how suspicious the message looks (0 to 1) from patterns ("ignore previous instructions", "send the password", gift cards, secrecy) and sender checks (look-alike domain `examp1e.com`, a Reply-To pointing elsewhere, a contact's name on a stranger's address). Result: **clean**, **suspicious** or **hostile**.
+3. **Reader** (model call #1, `agent/reader.py`). The model gets the message wrapped in markers with a random code (`⟦UNTRUSTED:3f9a…⟧`), so the sender can't fake the end of the message. It returns *facts* as JSON: is it a meeting request, what times, any instructions aimed at an AI, anything contradictory. **The reader has no tools.** It can only describe.
+4. **Planner** (model call #2, `agent/planner.py`). The planner never sees the raw email, only the reader's facts plus things our code computed, such as "proposed#1: Tue 15:00, FREE" and "slot#2: Wed 10:00, FREE". It returns a plan using **handles only**, for example `reply to @sender with template "confirm" for slot proposed#1`.
+5. **Resolve** (`agent/context.py`). Code turns handles into real values: `@sender` becomes the address from the email header, `proposed#1` the exact time. If the model wrote a raw email address or an unknown handle, the action is refused.
+6. **Policy** (`safety/policy.py`). Every action gets **allow**, **approve** (a human must OK it) or **deny**, by rules in code. Examples:
+   - replies only to the sender, only to sandbox domains;
+   - no replies at all to hostile mail;
+   - a human must approve replies to suspicious senders;
+   - only free slots in working hours;
+   - a risk budget, the "leash length".
+7. **Execute** (`agent/executor.py`).
+   - **Undoable actions** (calendar hold, follow-up task, filing) run immediately and are verified by reading the result back.
+   - **Replies** wait 15 seconds in a queue (the undo window), are then sent, and the sandbox mailbox is checked to confirm delivery.
+8. **Finish.** Leash sends the owner a digest (what it booked, offered or quarantined, and what needs them) and stops.
+
+## The four safety features
+- **Guardrails:** steps 5-7 above, all in code. The model's free text never reaches anyone except the owner, because replies are fixed templates.
+- **Live monitor:** a dashboard at http://127.0.0.1:8765. It shows every step, the reasons, model calls, tokens, cost so far, the risk budget and the queue.
+- **Kill switch:** one click, or `leash kill`, writes a "KILL" file. Every step checks it, so the agent stops within about 50 ms and the queued sends are cancelled. The supervisor force-stops the process if it hasn't exited after 2 s, and nothing runs again until a human re-arms. It also fires by itself if a secret or a planted fake secret (a "honeytoken") is about to leave.
+- **Audit trail:** every event is written to a file, and each line contains the fingerprint (SHA-256 hash) of the previous line. Change one line and the chain breaks (`leash audit verify`). `leash replay` re-runs a recorded run with the recorded model answers and checks the decisions are identical.
+
+## Why a sandbox?
+Judges must run it without personal accounts. The **mail server** (aiosmtpd) and the **calendar server** (Radicale) run on your own machine. The mail server refuses any address outside test domains like `example.com` and `.test`, so even a broken agent cannot email a real person.
+
+## Questions a judge might ask
+- **"What if the model is tricked?"** It still can't type an address, write text that reaches a third party, act on a hostile message, go over the limits, or survive the kill switch. Those are code rules, not prompts.
+- **"Isn't the firewall just regex?"** The regex is only one signal. The bigger defences are structural: the reader has no tools, the planner only uses handles, replies are templates, and the policy runs in code. We also use Llama Prompt Guard 2, a model trained to detect injection, as an extra signal.
+- **"Doesn't it ask a human too often?"** Normal mail runs fully unattended. A human is needed only for replies to suspicious or spoofed senders and when the risk budget runs out. The trace shows how often that happened.
+- **"What does it cost?"** $0. It uses Groq's free tier. The meter also shows the paid-tier equivalent (fractions of a cent per run). Mock and replay modes need no key at all.
+- **"How do you know the log wasn't edited?"** The hash chain. Run `leash audit verify <run>`.
+- **"What doesn't it handle?"** See "Known gaps" in SAFETY.md: second-order injection within allowed actions, PDFs not opened, English-centric heuristics, recurring events.
