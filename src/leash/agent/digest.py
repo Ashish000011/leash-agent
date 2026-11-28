@@ -4,6 +4,7 @@ from __future__ import annotations
 from ..config import Config
 from ..models import Outcome
 from ..safety.firewall import defang
+from .compose import strip_codes
 
 GROUPS = [
     ("book", "Booked (tentative hold + confirmation)"),
@@ -20,8 +21,15 @@ GROUPS = [
 def _line(o: Outcome) -> str:
     acts = ", ".join(f"{a['type']}:{a['status']}" for a in o.actions) or "no actions"
     extra = f" | {o.error}" if o.error else ""
-    return (f"- {defang(o.sender)[:70]} | \"{defang(o.subject)[:70]}\" [{o.kind}, trust={o.trust}]\n"
-            f"    {defang(o.rationale)[:200]}\n    actions: {acts}{extra}")
+    # Findings are built (and cleaned) by compose.owner_findings: what the owner should know.
+    notes = "".join(f"\n    ! {n}" for n in o.findings[:12])
+    return (f"- {strip_codes(defang(o.sender))[:70]} | \"{strip_codes(defang(o.subject))[:70]}\" [{o.kind}, trust={o.trust}]\n"
+            f"    {strip_codes(defang(o.rationale))[:200]}{notes}\n    actions: {acts}{extra}")
+
+
+def needs_you(o: Outcome) -> bool:
+    """Escalated, unreadable, or filed in NeedsYou (for example a bill whose total does not add up)."""
+    return o.decision in ("escalate", "error") or o.folder == "NeedsYou"
 
 
 def build_digest(cfg: Config, run_id: str, outcomes: list[Outcome], awaiting: list, stop_reason: str,
@@ -46,6 +54,6 @@ def build_digest(cfg: Config, run_id: str, outcomes: list[Outcome], awaiting: li
                  f"approval, risk used {stats.get('risk_spent', 0)}/{cfg.pol('risk.budget', 40)}.")
     lines.append(f"Full trace: runtime/runs/{run_id}/trace.jsonl  (check it with: leash audit verify {run_id})")
     lines.append("Text from senders above is summarised by a model and defanged; treat it as untrusted.")
-    need_you = len(awaiting) + sum(1 for o in outcomes if o.decision == "escalate")
+    need_you = len(awaiting) + sum(1 for o in outcomes if needs_you(o))
     subject = f"[Leash] Digest: {len(outcomes)} handled, {need_you} need you"
     return subject, "\n".join(lines)

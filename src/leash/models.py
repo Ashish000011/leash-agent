@@ -112,6 +112,8 @@ class Brief:
     source: str
     # Found by code, not by the model: "You wrote "Thursday 02 December", but 02 December 2026 is a Wednesday."
     date_checks: list[str] = field(default_factory=list)
+    # Also code: totals that do not add up ("The total due says £94.20, but Subtotal £80.70 + VAT £0.00 = £80.70.")
+    data_checks: list[str] = field(default_factory=list)
 
     @classmethod
     def unknown(cls, reason: str, source: str = "fallback") -> "Brief":
@@ -162,3 +164,5 @@ class Outcome:
     actions: list[dict] = field(default_factory=list)
     flags: list[str] = field(default_factory=list)
     error: str = ""
+    # What the owner should know about this message (code checks, data problems, what it asked for).
+    findings: list[str] = field(default_factory=list)

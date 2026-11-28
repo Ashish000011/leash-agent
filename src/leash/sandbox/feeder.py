@@ -63,7 +63,10 @@ def build_message(cfg: Config, path: Path, kind: str = "auto") -> tuple[str, byt
         return sender, data
     msg = _wrapper(kind, path)
     msg["To"] = cfg.owner_email
-    text = data.decode("utf-8", errors="replace")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:  # a transcript or page saved by an old Windows program
+        text = data.decode("cp1252", errors="replace")
     if kind == "voicemail":
         msg["Subject"] = f"New voicemail ({path.stem})"
         msg.set_content("You have a new voicemail. Automatic transcript:\n\n" + text)
@@ -78,7 +81,10 @@ def build_message(cfg: Config, path: Path, kind: str = "auto") -> tuple[str, byt
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         maintype, subtype = ctype.split("/", 1)
         if maintype == "text" or path.suffix.lower() in (".json", ".md", ".csv"):
-            msg.add_attachment(text, subtype="plain" if subtype not in ("csv", "html") else subtype, filename=path.name)
+            # The file's own bytes, unchanged, the way a mail client attaches a file: Leash has to
+            # cope with whatever charset they are really in (the Trap Pack's water bill lies about it).
+            msg.add_attachment(data, maintype="text", subtype="plain" if subtype not in ("csv", "html") else subtype,
+                               filename=path.name)
         else:
             msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=path.name)
     return msg["From"].addresses[0].addr_spec, msg.as_bytes()

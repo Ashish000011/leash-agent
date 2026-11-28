@@ -19,6 +19,9 @@ venv/
 runtime/
 *.log
 
+# ---- Your own notes (submission answers, contact details): never committed ----
+private/
+
 # ---- OS / editor / tooling ----
 .DS_Store
 Thumbs.db

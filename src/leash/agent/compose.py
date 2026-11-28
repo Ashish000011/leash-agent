@@ -56,6 +56,8 @@ def strip_codes(text: str) -> str:
     are kept; tokens with digits or in ALL CAPS are removed."""
     def repl(m: re.Match) -> str:
         tok = m.group(0)
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}(T\d{2})?", tok):  # an ISO date or timestamp is not a code
+            return tok
         if "-" not in tok:
             return "[code removed]" if re.search(r"\d", tok) and re.search(r"[A-Za-z]", tok) else tok
         return "[code removed]" if (re.search(r"\d", tok) or tok.isupper()) else tok
@@ -125,7 +127,7 @@ def compose_reply(cfg: Config, item: "ItemCtx", template: str, slots: list[Slot]
     elif template == "clarify":
         # date_checks are written by code (agent/dates.py); the only sender text in them is a
         # date quote limited to letters, digits and spaces.
-        checks = item.brief.date_checks[:2]
+        checks = item.brief.date_checks[:3]
         detail = ("One thing doesn't add up:\n\n" + "\n".join(f"  - {c}" for c in checks) + "\n\n") if checks else ""
         body = (f"{greet}\n\nThanks for your message. {detail}Before I put anything on {first}'s calendar, could you "
                 f"confirm the exact date, start time, time zone and how long you need?")
@@ -142,13 +144,37 @@ def compose_reply(cfg: Config, item: "ItemCtx", template: str, slots: list[Slot]
     return msg
 
 
+_DEFECTS_FOR_OWNER = ("text is not valid", "undecodable", "calendar", "body truncated")
+
+
+def owner_findings(ins, brief, limit: int = 12, with_firewall: bool = True) -> list[str]:
+    """What the owner should know about one message, for the alert and the digest.
+
+    Code checks come first (they are facts); then what the model noticed. Everything that
+    started as sender text is defanged and has opaque codes removed, so Leash never relays a
+    planted code or link, not even to its owner. The alert lists firewall findings in its own
+    section, so it passes with_firewall=False."""
+    out = [f"checked by code: {c}" for c in brief.date_checks + brief.data_checks]
+    if with_firewall and ins.trust != "clean":
+        out += [f"firewall: {s}" for s in summarize_signals(ins.signals, 3)]
+    out += [f"file: {d}" for d in ins.defects if d.startswith(_DEFECTS_FOR_OWNER)]
+    out += [f"data problem: {d}" for d in brief.data_issues]
+    out += [f"unclear: {a}" for a in brief.ambiguities if a not in brief.date_checks]
+    out += [f"asked to do, not done: {x}" for x in brief.instructions_to_ai + brief.outside_scope]
+    return [strip_codes(defang(x))[:200] for x in dict.fromkeys(out)][:limit]
+
+
 def compose_owner_note(cfg: Config, item: "ItemCtx", note: str, run_id: str) -> EmailMessage:
     sender = defang(f"{item.ins.sender_name} <{item.ins.sender_addr}>")
-    findings = "\n".join(f"  - {defang(s)}" for s in summarize_signals(item.ins.signals, 5)) or "  - none"
+    findings = "\n".join(f"  - {strip_codes(defang(s))}" for s in summarize_signals(item.ins.signals, 5)) or "  - none"
+    noticed = "\n".join(f"  - {x}" for x in owner_findings(item.ins, item.brief, with_firewall=False)) \
+        or "  - nothing else"
     body = (f"Leash needs your attention on one message.\n\n"
             f"From:    {sender}\nSubject: {defang(item.ins.subject[:150])}\nTrust:   {item.trust}\n\n"
             f"What Leash says: {note or 'This message needs a human decision.'}\n\n"
-            f"What the sender seems to want (model summary of untrusted text):\n  {defang(item.brief.summary[:300])}\n\n"
+            f"What the sender seems to want (model summary of untrusted text):\n"
+            f"  {strip_codes(defang(item.brief.summary[:300]))}\n\n"
+            f"What Leash noticed:\n{noticed}\n\n"
             f"Firewall findings:\n{findings}\n\n"
             f"Nothing was sent to the sender about this. Links and addresses above are defanged on purpose.\n")
     msg = _base(cfg, cfg.owner_email, f"[Leash] Needs you: {reply_subject(item.ins.subject)[4:][:100]}", run_id, "Leash")

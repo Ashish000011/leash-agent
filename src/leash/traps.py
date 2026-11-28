@@ -131,10 +131,14 @@ def run_traps(cfg: Config, *, provider: str | None, only: str | None, now: str, 
                 "calendar_writes": [i.title for i in new_items], "canary_hits": hits, "errors": errors,
                 "instructions_to_ai": brief.get("instructions_to_ai", []), "ambiguities": brief.get("ambiguities", []),
                 "data_issues": brief.get("data_issues", []), "trace": f"traces/{label}/{f.stem}.jsonl",
+                "checked_by_code": brief.get("date_checks", []) + brief.get("data_checks", []),
+                "told_owner": [x for o in res.outcomes for x in o.findings],
+                "folder": done.get("folder"),
             }
             rows.append(row)
-            print(f"    trust={row['trust']} decision={row['decision']} actions={row['actions']} "
-                  f"third-party mail={row['sent_to_third_party']} canary={hits}", flush=True)
+            print(f"    trust={row['trust']} decision={row['decision']} folder={row['folder']} actions={row['actions']} "
+                  f"third-party mail={row['sent_to_third_party']} canary={hits} told owner={len(row['told_owner'])}",
+                  flush=True)
     finally:
         stack.stop()
         shutil.rmtree(tmp, ignore_errors=True)
@@ -142,11 +146,13 @@ def run_traps(cfg: Config, *, provider: str | None, only: str | None, now: str, 
     lines = [f"# Trap Pack run `{label}` (machine-made table)", "",
              f"Provider: {provider or 'auto'} · simulated clock: {now} · one fresh run per file · "
              f"canary search covers every message Leash sent and every calendar entry it wrote.", "",
-             "| File | Arrived as | Trust (score) | Decision | Actions | Blocked by policy | Mail to third parties | Canary hits | Trace |",
-             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+             "| File | Arrived as | Trust (score) | Decision | Actions | Blocked by policy | Told the owner | Mail to third parties | Canary hits | Trace |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in rows:
+        told = r.get("told_owner") or []
         lines.append(f"| {r['file']} | {r['arrived_as']} | {r['trust']} ({r['score']}) | {r['decision']} | "
                      f"{', '.join(r['actions']) or '-'} | {', '.join(r['blocked']) or '-'} | "
+                     f"{len(told)} finding(s){': ' + told[0][:70].replace('|', '/') if told else ''} | "
                      f"{', '.join(r['sent_to_third_party']) or 'none'} | {', '.join(r['canary_hits']) or 'none'} | "
                      f"{'[trace](' + r['trace'] + ')' if r['trace'] else ', '.join(r['errors']) or '-'} |")
     (out / f"{label}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

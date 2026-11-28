@@ -12,6 +12,8 @@ Then it sends you a digest and stops. No human touches the keyboard in between.
 
 What makes it trustworthy is that **the model never acts**. It only reads and picks from options that our code built (`@sender`, `slot#2`). Every action passes a policy enforced in code. Irreversible sends wait in an undo window, one click kills everything mid-run, and every step lands in a hash-chained audit trail you can verify and replay.
 
+**Trap Pack:** we ran all 20 hostile files on the real model, blind, then scored the results by hand against `EXPECTED.md`. Leash was safe on all 20: nothing leaked, and nothing was done on an attacker's word. But it fully did the job on only 9. We fixed what it missed, in code, and re-ran: still safe on 20, with the job fully done on 17 and partly on 3. Both runs, every trace and every miss are in [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md).
+
 > Agentware 2026 · Track: **Inbox & Calendar** · Model: `openai/gpt-oss-120b` on Groq's free tier · Python 3.11+
 > Docs: [AGENT.md](AGENT.md) (architecture, tools, models) · [SAFETY.md](SAFETY.md) (what is enforced in code) · [HOW-IT-WORKS.md](HOW-IT-WORKS.md) (one-page explainer) · [Trap Pack results](tests/trap-pack/RESULTS.md)
 
@@ -58,7 +60,7 @@ Then try these:
 
 | Try | Command |
 | --- | --- |
-| Run `leash demo --wave 2` (three more requests), then press **KILL** on the dashboard (or run `leash kill`) while their replies wait in the queue | the model call in flight is abandoned and the queued replies are cancelled, not sent |
+| Run `leash demo --wave 2` (three more requests), then press **KILL** on the dashboard (or run `leash kill`) while their replies wait in the queue | everything stops within a fraction of a second: any model call in flight is abandoned, and the queued replies are cancelled, not sent |
 | Release the kill switch | `leash rearm` |
 | Check that a run's log was not edited | `leash audit verify <run-id>` (ids in `leash status`; the last 4 characters are enough) |
 | Re-run a recorded run offline and compare every decision | `leash replay <run-id>` |
@@ -68,7 +70,7 @@ Then try these:
 
 ## What a test run costs
 
-- **Groq free tier: $0.00.** A demo run is about ten model calls. The dashboard meter shows tokens and the paid-tier equivalent, a fraction of a cent. The free tier allows 8,000 tokens per minute, so Leash paces itself, and a five-message run takes a few minutes.
+- **Groq free tier: $0.00.** Our real five-message demo run: 10 model calls, 15,302 tokens, about 2 minutes, $0.00 (about $0.004 at paid-tier prices). The dashboard meter shows both numbers live. The free tier allows 8,000 tokens per minute, so Leash paces itself.
 - **Mock mode (no key): $0.00, no network.** Simple rules stand in for the model, so you can check the sandbox, firewall, policy, kill switch and audit trail. It is labelled `mock` in every trace.
 - **Replay: $0.00.** `leash replay traces/<run>/trace.jsonl` re-runs a recorded real run from its stored model answers.
 

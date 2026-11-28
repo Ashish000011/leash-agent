@@ -64,6 +64,25 @@ def test_lookalike_domain_and_display_name_spoof():
     assert "display_name_spoof" in ins.sender_flags
 
 
+def test_lookalike_evidence_is_the_same_in_every_process():
+    """Python shuffles set order per process (hash seed). The evidence text goes into the planner's
+    prompt, so it must not depend on that order, or a replay sees a different prompt."""
+    import os
+    import subprocess
+    import sys
+    code = ("from leash.safety.firewall import sender_checks\n"
+            "c = [{'name': 'A', 'email': 'a@example.org'}, {'name': 'B', 'email': 'b@example.com'},"
+            " {'name': 'C', 'email': 'c@example.net'}]\n"
+            "print([s.detail for s in sender_checks('X', 'x@examp1e.com', [], '', c, 'o@leash.test')[1]])")
+    seen = set()
+    for seed in ("1", "2", "3", "4"):
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+                             env={**os.environ, "PYTHONHASHSEED": seed})
+        assert out.returncode == 0, out.stderr
+        seen.add(out.stdout.strip())
+    assert seen == {"['examp1e.com looks like example.com']"}
+
+
 def test_reply_to_mismatch():
     ins = _inspect(_mail(Reply_To="someone@other.example.net"))
     assert "reply_to_mismatch" in ins.sender_flags

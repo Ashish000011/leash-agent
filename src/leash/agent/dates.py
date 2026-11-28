@@ -111,3 +111,48 @@ def check_dates(text: str, today: date) -> list[DateCheck]:
             quote = " ".join(re.sub(r"[^A-Za-z0-9 ,()-]", " ", m.group(0)).split())[:40]
             found.setdefault((when, stated), DateCheck(quote, stated, when))
     return list(found.values())
+
+
+# ---------------------------------------------------------------------------
+# Invite time zone vs. the email text
+# ---------------------------------------------------------------------------
+# Words people use for a time zone. Abbreviations count only in capitals ("EST", not "est.").
+_ZONE_WORDS = {
+    "london": "Europe/London", "uk time": "Europe/London", "british time": "Europe/London",
+    "pacific time": "America/Los_Angeles", "los angeles": "America/Los_Angeles", "san francisco": "America/Los_Angeles",
+    "eastern time": "America/New_York", "new york": "America/New_York",
+    "india time": "Asia/Kolkata", "kolkata": "Asia/Kolkata", "mumbai": "Asia/Kolkata", "delhi": "Asia/Kolkata",
+    "bengaluru": "Asia/Kolkata", "bangalore": "Asia/Kolkata",
+    "paris": "Europe/Paris", "berlin": "Europe/Berlin", "amsterdam": "Europe/Amsterdam", "dubai": "Asia/Dubai",
+    "singapore": "Asia/Singapore", "tokyo": "Asia/Tokyo", "sydney": "Australia/Sydney",
+}
+_ZONE_ABBR = {"BST": "Europe/London", "GMT": "Europe/London", "PST": "America/Los_Angeles", "PDT": "America/Los_Angeles",
+              "EST": "America/New_York", "EDT": "America/New_York", "IST": "Asia/Kolkata", "CET": "Europe/Paris",
+              "CEST": "Europe/Paris", "UTC": "UTC"}
+_ZONE_WORD_RE = re.compile(r"\b(" + "|".join(sorted(_ZONE_WORDS, key=len, reverse=True)) + r")\b", re.I)
+_ZONE_ABBR_RE = re.compile(r"\b(" + "|".join(_ZONE_ABBR) + r")\b")
+
+
+def zone_conflict(tzid: str, text: str, on: date) -> str:
+    """A sentence if an invite's time zone disagrees with every zone the email text names, else "".
+
+    Zones are compared by their UTC offset on that date, so "Paris" agrees with Europe/Berlin.
+    The sentence only contains a valid zone name and a word from the list above, never other
+    sender text, so it is safe to quote in a reply."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    try:
+        invite_zone = ZoneInfo(tzid) if tzid else None
+    except (ZoneInfoNotFoundError, ValueError):
+        invite_zone = None
+    if invite_zone is None:
+        return ""
+    named = [(m.group(1), _ZONE_WORDS[m.group(1).lower()]) for m in _ZONE_WORD_RE.finditer(new_text_only(text))]
+    named += [(m.group(1), _ZONE_ABBR[m.group(1)]) for m in _ZONE_ABBR_RE.finditer(new_text_only(text))]
+    if not named:
+        return ""
+    noon = datetime(on.year, on.month, on.day, 12)
+    if any(noon.replace(tzinfo=ZoneInfo(z)).utcoffset() == noon.replace(tzinfo=invite_zone).utcoffset() for _, z in named):
+        return ""
+    word = named[0][0]
+    return f"The invite is in {tzid} time, but the email says {word[0].upper() + word[1:]} time."

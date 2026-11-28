@@ -37,7 +37,7 @@ from ..sandbox.stack import calendar_tool
 from ..scheduling import Scheduler, busy_blocks
 from ..store import Store, utcnow
 from ..tools.mail import MailTool
-from .compose import _base
+from .compose import _base, owner_findings
 from .context import ItemCtx, RunState, build_planner_view, resolve
 from .digest import build_digest
 from .executor import Executor
@@ -53,6 +53,17 @@ class RunResult:
     stop_reason: str
     outcomes: list[Outcome] = field(default_factory=list)
     counters: dict = field(default_factory=dict)
+
+
+def _peek(raw: bytes) -> tuple[str, str]:
+    """From and Subject of a message that could not be processed, so the digest can say which one."""
+    try:
+        import email
+        from email import policy as email_policy
+        msg = email.message_from_bytes(raw, policy=email_policy.default)
+        return str(msg.get("From", ""))[:120], str(msg.get("Subject", ""))[:150]
+    except Exception:
+        return "", ""
 
 
 def new_run_id(clock: Clock) -> str:
@@ -222,7 +233,7 @@ class Runner:
             outcome = Outcome(key=key, sender=f"{ins.sender_name} <{ins.sender_addr}>".strip(), subject=ins.subject,
                               kind=ins.kind, category=brief.category, trust=trust, decision=plan["decision"],
                               rationale=plan.get("rationale", ""), summary=brief.summary,
-                              flags=[s.name for s in ins.signals])
+                              flags=[s.name for s in ins.signals], findings=owner_findings(ins, brief))
             for planned in plan["actions"]:
                 self.ks.check("next action")
                 action, why = resolve(planned, item, cfg, self.clock, self.run_id)
@@ -256,8 +267,10 @@ class Runner:
             run.consecutive_errors += 1
             audit.write("item.error", key, error=f"{type(e).__name__}: {e}"[:500], traceback=traceback.format_exc()[-2500:])
             self._system_file(key, "NeedsYou", "processing failed")
-            return Outcome(key=key, sender="(unknown)", subject="(could not process)", kind="?", decision="error",
-                           error=f"{type(e).__name__}: {e}"[:200], folder="NeedsYou")
+            sender, subject = _peek(raw)
+            return Outcome(key=key, sender=sender or "(unknown)", subject=subject or "(could not process)", kind="?",
+                           trust="?", decision="error", error=f"{type(e).__name__}: {e}"[:200], folder="NeedsYou",
+                           findings=["Leash could not read this message, did nothing with it and filed it in NeedsYou."])
 
     def _system_file(self, key: str, folder: str, why: str) -> None:
         try:
@@ -292,8 +305,10 @@ class Runner:
                 self.executor.cancel_pending("kill switch")
             except Exception as e:
                 audit.write("digest.failed", error=f"{type(e).__name__}: {e}"[:300])
+        # Relative path: a trace gets copied and published, and an absolute path would carry the
+        # machine's user folder with it.
         audit.write("run.stop", status=status, reason=stop_reason, counters=counters,
-                    awaiting_approval=[r["id"] for r in awaiting], report=str(report))
+                    awaiting_approval=[r["id"] for r in awaiting], report=f"runs/{self.run_id}/report.md")
         self.store.run_update(self.run_id, ended_at=utcnow(), status=status, stop_reason=stop_reason,
                               items=counters["items"], llm_calls=counters["llm_calls"], tokens=counters["tokens"],
                               cost=counters["cost_usd_if_paid"], risk_spent=counters["risk_spent"])

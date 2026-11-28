@@ -51,12 +51,14 @@ flowchart LR
 | `src/leash/agent/run.py` | One run: trigger → per-message pipeline → drain queue → digest → stop; all stop conditions |
 | `src/leash/safety/firewall.py` | Parses MIME robustly, keeps only what a human would see, scores injection and fraud signals, checks the sender |
 | `src/leash/agent/reader.py` | Reader model call (untrusted text inside random-nonce markers) and code post-processing of times and time zones |
+| `src/leash/agent/dates.py` | Code date checks: a weekday that contradicts its date, a date that does not exist, an invite's time zone that the email text contradicts |
+| `src/leash/agent/numbers.py` | Code money checks: bill lines and CSV TOTAL rows must add up |
 | `src/leash/agent/planner.py` | Planner model call over handles; deterministic fallback planner if the model is unavailable |
 | `src/leash/agent/context.py` | Builds the planner's view and resolves handles into concrete, code-made arguments |
 | `src/leash/safety/policy.py` | Allow / approve / deny for every action (scopes, recipients, slots, DLP, rate limits, risk budget) |
 | `src/leash/safety/dlp.py` | Scans outbound text for secrets, honeytokens, links, third-party addresses, long numbers |
 | `src/leash/agent/executor.py` | The only code that calls tools; verifies results; the commit queue with undo window |
-| `src/leash/agent/compose.py` | Builds every outgoing email from templates, with an automated-assistant disclosure |
+| `src/leash/agent/compose.py` | Builds every outgoing email from templates, with an automated-assistant disclosure; `owner_findings` lists what the owner should know about each message, with planted codes stripped |
 | `src/leash/killswitch.py` | Latched kill switch, cancellable waits and model calls |
 | `src/leash/audit.py` | Append-only hash-chained trace, verification |
 | `src/leash/replay.py` | Re-runs a trace offline and compares every decision |

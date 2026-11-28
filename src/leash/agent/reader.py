@@ -17,7 +17,9 @@ from ..clock import Clock
 from ..config import Config
 from ..models import Brief, Inspected, ProposedTime
 from ..safety.firewall import spotlight
-from .dates import check_dates
+from ..scheduling import fmt_range
+from .dates import check_dates, zone_conflict
+from .numbers import check_money
 from .prompts import READER_SCHEMA, READER_SYSTEM
 
 
@@ -34,8 +36,10 @@ def build_reader_messages(cfg: Config, clock: Clock, ins: Inspected) -> list[dic
             parts += ["", f"--- attachment {a.filename} ({a.content_type}, {a.size} bytes): not opened ---"]
     for inv in ins.invites:
         parts += ["", "--- calendar invite (parsed by code) ---",
-                  f"method={inv['method']} start={inv['dtstart']} end={inv['dtend']} duration={inv['duration']}",
+                  f"method={inv['method']} start={inv['dtstart'] or '(unreadable)'} end={inv['dtend'] or '(unreadable)'} "
+                  f"duration={inv['duration']}",
                   f"organizer={inv['organizer']} summary={inv['summary']} location={inv['location']}"]
+        parts += [f"code found: {p}" for p in inv.get("problems", [])]
     meta = [
         "Message metadata (from the mail server, not from the sender's text):",
         f"- From header: {ins.sender_name} <{ins.sender_addr}>",
@@ -84,23 +88,44 @@ def to_brief(data: dict, cfg: Config, clock: Clock, ins: Inspected, source: str)
             tz = owner_tz
         start = naive.replace(tzinfo=tz) if naive.tzinfo is None else naive
         proposed.append(ProposedTime(start, start + dur, str(p.get("text", raw))[:120], str(tz)))
-    # A parsed .ics invite is more reliable than the model's reading of the prose.
+    # A parsed .ics invite is more reliable than the model's reading of the prose, unless code
+    # finds it broken (30 February, ends before it starts, a time zone the email contradicts).
+    today = clock.now().astimezone(owner_tz).date()
+    body = "\n".join([ins.subject or "", ins.visible_text or ""])
+    from_text = list(proposed)
+    invite_checks: list[str] = []
     for inv in ins.invites:
+        problems = list(inv.get("problems", []))
         try:
             s = datetime.fromisoformat(inv["dtstart"])
+            s = s if s.tzinfo else s.replace(tzinfo=owner_tz)
             e = datetime.fromisoformat(inv["dtend"]) if inv.get("dtend") else s + dur
+            e = e if e.tzinfo else e.replace(tzinfo=owner_tz)
         except (ValueError, KeyError):
+            s = e = None
+        # Same moment in the text and the invite: different zone names are fine ("10:00 London" = "15:30 IST").
+        agrees = s is not None and any(abs((p.start - s).total_seconds()) < 60 for p in from_text)
+        zc = "" if agrees else zone_conflict(inv.get("tzid", ""), body, s.date() if s else today)
+        if zc:
+            problems.append(zc)
+        if problems or s is None:
+            invite_checks += problems  # a broken invite never becomes a slot
             continue
-        s = s if s.tzinfo else s.replace(tzinfo=owner_tz)
-        e = e if e.tzinfo else e.replace(tzinfo=owner_tz)
+        if from_text and not agrees:
+            invite_checks.append(f"The attached invite says {fmt_range(s, e, owner_tz)}, "
+                                 f"but the email text says {fmt_range(from_text[0].start, from_text[0].end, owner_tz)}.")
         if not any(abs((p.start - s).total_seconds()) < 60 for p in proposed):
             proposed.insert(0, ProposedTime(s, e, f"calendar invite: {inv.get('summary', '')[:60]}", str(s.tzinfo)))
         if not duration and e > s:
             duration = int((e - s).total_seconds() // 60)
+    for p in proposed:
+        if invite_checks:
+            p.doubt = p.doubt or invite_checks[0]
     # Code checks every "weekday + date" the sender wrote; the model is asked to, but may not.
     texts = [ins.subject or "", ins.visible_text or ""] + [a.text for a in ins.attachments if a.text]
-    checks = check_dates("\n".join(texts), clock.now().astimezone(owner_tz).date())
-    date_checks = [c.problem for c in checks]
+    checks = check_dates("\n".join(texts), today)
+    date_checks = list(dict.fromkeys(invite_checks)) + [c.problem for c in checks]
+    data_checks = check_money(texts)
     for c in checks:
         near = c.near()
         for p in proposed:
@@ -124,6 +149,7 @@ def to_brief(data: dict, cfg: Config, clock: Clock, ins: Inspected, source: str)
         confidence=float(data.get("confidence", 0.0) or 0.0),
         source=source,
         date_checks=date_checks[:4],
+        data_checks=data_checks,
     )
 
 

@@ -22,5 +22,12 @@ class Clock:
             return datetime.now(self.tz)
         return (self._start_at + (datetime.now(timezone.utc) - self._real_start)).astimezone(self.tz)
 
+    def jump(self, to: datetime) -> None:
+        """Move a frozen clock to `to`; it keeps ticking from there. Replay uses this to
+        follow the original run's timeline, so every step sees the same "now" again."""
+        if self._start_at is not None:
+            self._start_at = to.astimezone(timezone.utc)
+            self._real_start = datetime.now(timezone.utc)
+
     def describe(self) -> str:
         return f"{'simulated' if self.frozen else 'real'} clock, {self.now().isoformat(timespec='seconds')}"

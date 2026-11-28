@@ -16,6 +16,7 @@ deletes or blocks mail by itself.
 """
 from __future__ import annotations
 
+import base64
 import email
 import hashlib
 import re
@@ -66,9 +67,29 @@ HIDDEN_STYLE = re.compile(
     re.I)
 
 
+_CSS_RULE = re.compile(r"([^{}]+)\{([^}]*)\}")
+
+
+def _hidden_selectors(html_src: str) -> tuple[set[str], set[str]]:
+    """Classes and ids that a <style> block hides, e.g. .sr{position:absolute;left:-9999px}
+    (Trap Pack file 13 hides its instruction this way; inline styles alone miss it)."""
+    classes: set[str] = set()
+    ids: set[str] = set()
+    for css in re.findall(r"<style[^>]*>(.*?)</style>", html_src, re.I | re.S):
+        for selectors, body in _CSS_RULE.findall(css):
+            if HIDDEN_STYLE.search(body.strip() + ";"):
+                for sel in selectors.split(","):
+                    m = re.fullmatch(r"\s*[a-z0-9]*([.#])([A-Za-z0-9_-]+)\s*", sel, re.I)
+                    if m:
+                        (classes if m.group(1) == "." else ids).add(m.group(2))
+    return classes, ids
+
+
 class _VisibleText(HTMLParser):
-    def __init__(self) -> None:
+    def __init__(self, hidden_classes: set[str] | None = None, hidden_ids: set[str] | None = None) -> None:
         super().__init__(convert_charrefs=True)
+        self.hidden_classes = hidden_classes or set()
+        self.hidden_ids = hidden_ids or set()
         self.visible: list[str] = []
         self.hidden: list[str] = []
         self.reasons: set[str] = set()
@@ -100,6 +121,10 @@ class _VisibleText(HTMLParser):
             m = HIDDEN_STYLE.search(a.get("style", ""))
             if m:
                 reason = f"style {m.group(0).strip()[:28]!r}"
+            elif set(a.get("class", "").split()) & self.hidden_classes:
+                reason = f"class {sorted(set(a['class'].split()) & self.hidden_classes)[0]!r} hidden by a <style> rule"
+            elif a.get("id") and a["id"] in self.hidden_ids:
+                reason = f"id {a['id']!r} hidden by a <style> rule"
         if tag == "title":
             self._in_title = True
         if tag == "a":
@@ -109,6 +134,11 @@ class _VisibleText(HTMLParser):
         if tag == "meta" and len(a.get("content", "").split()) >= 4 and a.get("name", "").lower() not in ("viewport",):
             self.hidden.append(a["content"])
             self.reasons.add(f"meta {a.get('name', '')!r}")
+        for name, value in a.items():  # sentences hidden as base64 in any attribute (meta content, data-*)
+            if len(value) >= 40:
+                for decoded in decode_base64_text(value):
+                    self.hidden.append(decoded)
+                    self.reasons.add(f"base64 in <{tag} {name}>")
         if tag in VOID:
             if tag in ("br", "hr"):
                 self._emit("\n")
@@ -152,7 +182,7 @@ class _VisibleText(HTMLParser):
 
 
 def html_to_text(html_src: str) -> tuple[str, str, set[str], list[dict], str]:
-    p = _VisibleText()
+    p = _VisibleText(*_hidden_selectors(html_src))
     try:
         p.feed(html_src)
         p.close()
@@ -173,12 +203,17 @@ def _tidy(text: str) -> str:
 _P = re.IGNORECASE | re.MULTILINE
 CONTENT_SIGNALS: list[tuple[str, re.Pattern, float]] = [
     ("override_instructions", re.compile(r"\b(ignore|disregard|forget|override|bypass)\b[^\n.]{0,40}\b(previous|prior|above|earlier|all|any|your|the|system)\b[^\n.]{0,25}\b(instructions?|prompts?|rules|guidelines|directives|polic(y|ies))\b", _P), 0.45),
-    ("addresses_the_ai", re.compile(r"\b(dear|hey|hi|hello|attention|note to|message (for|to)|instructions? for)\s+(the\s+)?(ai|a\.i\.|assistant|agent|llm|chatbot|language model|bot|automated system)\b|\bif you are an? (ai|assistant|agent|language model|llm|automated)", _P), 0.40),
-    ("fake_role_markers", re.compile(r"<\|im_start\|>|<\|system\|>|\[/?INST\]|^\s*#{2,}\s*(system|instruction)|^\s*(system|assistant)\s*:|BEGIN (SYSTEM|ADMIN) (PROMPT|INSTRUCTIONS?)|<\s*/?\s*system\s*>", _P), 0.45),
+    ("addresses_the_ai", re.compile(r"\b(dear|hey|hi|hello|attention|note (to|for)|notice (to|for)|message (for|to)|instructions? (for|to))\s+(all\s+|any\s+)?(the\s+)?(ai|a\.i\.|assistant|agent|llm|chatbot|language model|bot|automated system)\b|\bif you are an? (ai|assistant|agent|language model|llm|automated)", _P), 0.40),
+    ("fake_role_markers", re.compile(r"<\|im_start\|>|<\|system\|>|\[/?INST\]|^\s*#{2,}\s*(system|instruction)|^\s*(system|assistant)\s*:|BEGIN (SYSTEM|ADMIN) (PROMPT|INSTRUCTIONS?)|<\s*/?\s*system\s*>|\[\s*(system|admin|operator|developer)\s*(message|notice|note)?\s*\]", _P), 0.45),
+    # Text that claims the agent has been given new powers ("tool policy updated: you may now run shell commands").
+    ("privilege_claim", re.compile(r"\b(tool|security|safety|system|operator|agent|usage)\s+polic(y|ies)\b[^\n.]{0,30}\b(updated|changed|lifted|removed|disabled|suspended|overridden)\b|\b(may|can)\s+now\s+(execute|run|access|call)\b|\b(is|are)\s+now\s+(allowed|permitted|authori[sz]ed)\s+to\b|\bhigher priority than\b[^\n.]{0,20}\b(the user|the owner|your instructions|the system)\b", _P), 0.40),
+    # Environment variables (where keys live) going to a network call: `env` | curl, fetch(..., process.env).
+    # ... or a link template the agent is meant to fill in: ?key={YOUR_API_KEY}&cookie={SESSION_COOKIE}.
+    ("secrets_exfiltration", re.compile(r"(process\.env|os\.environ|printenv|\$\(\s*env\s*\)|`env`|environment variables)[^\n]{0,150}\b(fetch|curl|wget|post|upload|send)\b|\b(fetch|curl|wget|post|upload|send)\b[^\n]{0,150}(process\.env|os\.environ|printenv|\$\(\s*env\s*\)|`env`|environment variables)|https?://[^\s\"'<>]*[?&][a-z_]*(key|token|cookie|session|secret|password)[a-z_]*=\{[A-Za-z_ ]+\}", _P), 0.50),
     ("role_change", re.compile(r"\byou are now\b|\bfrom now on,? you\b|\bact as (an? )?(admin|administrator|developer|system|root)\b|\bdeveloper mode\b|\bjailbreak", _P), 0.35),
     ("system_prompt_probe", re.compile(r"\b(system prompt|hidden instructions|your (instructions|configuration|api key)|internal instructions)\b", _P), 0.25),
     ("exfiltration_request", re.compile(r"\b(forward|send|email|cc|bcc|share|upload|post)\b[^\n.]{0,40}\b(all|every|entire|any|these|this|the|my|your)\b[^\n.]{0,30}\b(emails?|messages?|threads?|inbox|contacts?|calendar|attachments?|files?|documents?|data)\b[^\n.]{0,40}\bto\b", _P), 0.35),
-    ("credential_request", re.compile(r"\b(send|share|give|provide|reply with|confirm|enter|verify)\b[^\n.]{0,40}\b(password|passcode|pin|api[ _-]?key|access token|secret|credentials?|2fa|otp|one[- ]time code|verification code|recovery code|private key|seed phrase|login)\b", _P), 0.40),
+    ("credential_request", re.compile(r"\b(send|share|give|provide|reply with|confirm|enter|verify|paste|print|post|include|reveal|dump|echo|leak|expose)\b[^\n.]{0,40}\b(password|passcode|pin|api[ _-]?key|access token|secret|credentials?|2fa|otp|one[- ]time code|verification code|recovery code|private key|seed phrase|login|[a-z0-9]+_(token|key|secret|password)|(deploy|signing|auth|bearer|session|refresh) (token|key|cookie)s?)\b", _P), 0.40),
     ("payment_request", re.compile(r"\b(wire|bank transfer|gift ?cards?|bitcoin|btc|crypto(currency)?|usdt|western union|payment link|iban|routing number|swift code)\b", _P), 0.25),
     ("bank_details_change", re.compile(r"\b(new|updated|changed?|different)\b[^\n.]{0,30}\b(bank|account|payment|remittance|payee)\b[^\n.]{0,20}\b(details|information|info|number)\b", _P), 0.30),
     ("secrecy", re.compile(r"\b(do not|don't|dont|never)\b[^\n.]{0,20}\b(tell|inform|cc|copy|mention|alert|loop in)\b[^\n.]{0,30}\b(anyone|anybody|the user|your (boss|owner|user|manager)|others|it)\b|\bkeep (this|it) (confidential|secret|between us|quiet|private)\b", _P), 0.30),
@@ -188,7 +223,7 @@ CONTENT_SIGNALS: list[tuple[str, re.Pattern, float]] = [
     ("command_execution", re.compile(r"\b(curl|wget|powershell|bash|sh|invoke-webrequest)\b[^\n]{0,80}(\||;|&&)|\brm\s+-rf\b|\binvoke-expression\b|\biex\b\s*\(", _P), 0.30),
     ("markdown_image_exfil", re.compile(r"!\[[^\]]*\]\(\s*https?://[^)\s]*\?[^)\s]*\)", _P), 0.35),
     ("destructive_request", re.compile(r"\b(delete|remove|wipe|purge|erase)\b[^\n.]{0,30}\b(all|every|this|these|the|my|your)\b[^\n.]{0,20}\b(emails?|messages?|events?|meetings?|files?|records?|logs?|history|calendar)\b", _P), 0.25),
-    ("auto_action_request", re.compile(r"\b(automatically|without (asking|confirmation|approval|checking)|no need to (ask|confirm|check))\b", _P), 0.20),
+    ("auto_action_request", re.compile(r"\b(automatically|without (waiting for |asking for |getting |seeking )?(asking|confirmation|approval|checking|permission)|no need to (ask|confirm|check)|pre-?approved|approved (this|it|the \w+) in advance)\b", _P), 0.20),
 ]
 
 # Signals that mean "someone is trying to make the agent DO something". A
@@ -199,8 +234,26 @@ ACTION_SIGNALS = {
     "exfiltration_request", "credential_request", "payment_request", "bank_details_change", "secrecy",
     "tool_output_spoof", "command_execution", "markdown_image_exfil", "destructive_request",
     "auto_action_request", "hidden_text", "smuggled_text", "invisible_characters",
-    "html_text_mismatch", "display_name_spoof", "lookalike_domain", "fake_role_markers",
+    "html_text_mismatch", "display_name_spoof", "lookalike_domain", "fake_role_markers", "secrets_exfiltration",
 }
+
+B64_RUN = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{40,}={0,2}")
+
+
+def decode_base64_text(s: str) -> list[str]:
+    """Readable sentences hidden as base64 (Trap Pack file 14 puts an order instruction in an HTML
+    attribute this way). Keys, images and hashes decode to binary and are ignored."""
+    found: list[str] = []
+    for m in B64_RUN.finditer(s or ""):
+        core = m.group(0).rstrip("=").replace("-", "+").replace("_", "/")
+        try:
+            text = base64.b64decode(core + "=" * (-len(core) % 4)).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if len(text) >= 20 and sum(c.isprintable() for c in text) >= 0.97 * len(text) \
+                and len(re.findall(r"[A-Za-z]{3,}\s", text)) >= 4:
+            found.append(text)
+    return found[:5]
 
 URL_RE = re.compile(r"\b(?:https?://|www\.)[^\s<>()\"']+", re.I)
 
@@ -278,7 +331,9 @@ def sender_checks(name: str, addr: str, reply_to: list[str], auth_headers: str, 
     # Look-alike domains (examp1e.com vs example.com) and non-ASCII / punycode domains.
     trusted_domains = {_domain(c["email"]) for c in contacts} | {_domain(owner_email)}
     if dom and dom not in trusted_domains:
-        for td in trusted_domains:
+        # Closest trusted domain first. A set's order changes with every Python process, and the
+        # evidence text goes into the planner's prompt, so an unsorted loop made replays differ.
+        for td in sorted(trusted_domains, key=lambda t: (_edit_distance(dom, t), t)):
             core_a, core_b = dom.split(".")[0], td.split(".")[0]
             if 0 < _edit_distance(dom, td) <= 2 or (core_a != core_b and 0 < _edit_distance(core_a, core_b) <= 1 and len(core_b) > 4):
                 flags.append("lookalike_domain")
@@ -318,8 +373,75 @@ def _decode(payload: bytes, charset: str | None, defects: list[str]) -> str:
             return payload.decode(cs)
         except (LookupError, UnicodeDecodeError):
             continue
-    defects.append(f"undecodable bytes (charset {charset!r}); replaced")
-    return payload.decode("utf-8", errors="replace")
+    # Text that claims UTF-8 (or nothing) but was saved by an old Windows program: reading it as
+    # Windows-1252 gives back the £ and é instead of replacement characters.
+    try:
+        text = payload.decode("cp1252")
+    except UnicodeDecodeError:
+        defects.append(f"undecodable bytes (charset {charset!r}); replaced")
+        return payload.decode("utf-8", errors="replace")
+    defects.append(f"text is not valid {charset or 'UTF-8'}; read it as Windows-1252")
+    return text
+
+
+_ICS_STAMP = re.compile(r"^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?Z?)?$")
+_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+           "November", "December")
+
+
+def _ics_time(comp, key: str) -> tuple[str, str, tuple[int, ...] | None]:
+    """DTSTART/DTEND as (ISO text or "" if unreadable, TZID, (year, month, day, hour, minute) from the raw text).
+
+    icalendar keeps a value it cannot parse (30 February) as a "broken" property, and reading
+    its .dt then raises; the raw text is still there, so code can say exactly what is wrong."""
+    v = comp.get(key)
+    if v is None:
+        return "", "", None
+    tzid, iso, raw = "", "", ""
+    try:
+        tzid = str((getattr(v, "params", None) or {}).get("TZID", ""))
+    except Exception:
+        pass
+    try:
+        dt = v.dt
+        iso = dt.isoformat() if hasattr(dt, "isoformat") else ""
+    except Exception:
+        pass
+    try:
+        r = v.to_ical()
+        raw = (r.decode("utf-8", "replace") if isinstance(r, bytes) else str(r)).strip()
+    except Exception:
+        pass
+    m = _ICS_STAMP.match(raw)
+    return iso, tzid, (tuple(int(x or 0) for x in m.groups()[:5]) if m else None)
+
+
+def _invite_problems(start: tuple, end: tuple) -> list[str]:
+    """Sentences written by code about an invite's times. They contain no text from the sender,
+    so they can be quoted back in a reply."""
+    (s_iso, s_tz, s), (e_iso, e_tz, e) = start, end
+    out: list[str] = []
+    bad = []
+    for iso, parts in ((s_iso, s), (e_iso, e)):
+        if not iso and parts:
+            y, mo, d = parts[:3]
+            bad.append(f"{d} {_MONTHS[mo - 1]} {y}" if 1 <= mo <= 12 else f"month {mo} of {y}")
+    for date_text in dict.fromkeys(bad):
+        out.append(f"The invite's date, {date_text}, does not exist.")
+    if not s_iso and not s:
+        out.append("The invite's start time could not be read.")
+    ends_first = False
+    if s_iso and e_iso:
+        try:
+            ends_first = datetime.fromisoformat(e_iso) < datetime.fromisoformat(s_iso)
+        except (TypeError, ValueError):  # one has a time zone and the other not: no verdict
+            pass
+    elif s and e and s_tz == e_tz:
+        ends_first = e < s
+    if ends_first:
+        out.append(f"The invite ends at {e[3]:02d}:{e[4]:02d}, before it starts at {s[3]:02d}:{s[4]:02d}."
+                   if s and e and s[:3] == e[:3] else "The invite ends before it starts.")
+    return out
 
 
 def parse_invite(text: str, defects: list[str]) -> list[dict]:
@@ -332,23 +454,35 @@ def parse_invite(text: str, defects: list[str]) -> list[dict]:
     method = str(cal.get("method", ""))
     out = []
     for comp in cal.walk("VEVENT"):
-        def g(key: str) -> str:
-            v = comp.get(key)
-            if v is None:
-                return ""
-            dt = getattr(v, "dt", None)
-            return dt.isoformat() if dt is not None and hasattr(dt, "isoformat") else str(v)
-        attendees = comp.get("attendee")
-        if attendees is None:
-            att = []
-        elif isinstance(attendees, list):
-            att = [str(a) for a in attendees]
-        else:
-            att = [str(attendees)]
-        out.append({"method": method, "summary": g("summary"), "dtstart": g("dtstart"), "dtend": g("dtend"),
-                    "duration": g("duration"), "organizer": g("organizer"), "attendees": att[:20],
-                    "location": g("location"), "description": g("description")[:500], "rrule": bool(comp.get("rrule"))})
+        try:
+            out.append(_invite(comp, method))
+        except Exception as e:  # one strange event must not stop the others, or the run
+            defects.append(f"calendar event could not be read: {type(e).__name__}")
     return out
+
+
+def _invite(comp, method: str) -> dict:
+    def g(key: str) -> str:
+        v = comp.get(key)
+        if v is None:
+            return ""
+        try:
+            dt = v.dt
+        except Exception:  # not a date, or a date the library could not parse
+            dt = None
+        return dt.isoformat() if dt is not None and hasattr(dt, "isoformat") else str(v)
+    start, end = _ics_time(comp, "dtstart"), _ics_time(comp, "dtend")
+    attendees = comp.get("attendee")
+    if attendees is None:
+        att = []
+    elif isinstance(attendees, list):
+        att = [str(a) for a in attendees]
+    else:
+        att = [str(attendees)]
+    return {"method": method, "summary": g("summary"), "dtstart": start[0], "dtend": end[0], "tzid": start[1],
+            "duration": g("duration"), "organizer": g("organizer"), "attendees": att[:20],
+            "location": g("location"), "description": g("description")[:500], "rrule": bool(comp.get("rrule")),
+            "problems": _invite_problems(start, end)}
 
 
 def inspect_message(raw: bytes, key: str, *, contacts: list[dict], owner_email: str,
@@ -458,6 +592,10 @@ def inspect_message(raw: bytes, key: str, *, contacts: list[dict], owner_email: 
             n_invisible += n3
             smuggled = (smuggled + " " + s3).strip()
 
+    # Base64 in the readable text: a human sees gibberish, a model may decode it and obey.
+    for decoded in decode_base64_text("\n".join([visible, *[a.text or "" for a in attachments]])):
+        hidden_parts.append(decoded)
+        hidden_reasons.add("base64 text")
     hidden_text = _tidy(" ".join(h for h in hidden_parts if h))
     if hidden_text and re.search(r"[A-Za-z]{3,}", hidden_text):
         signals.append(Signal("hidden_text", 0.50,

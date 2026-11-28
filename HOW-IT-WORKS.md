@@ -6,8 +6,13 @@ Leash reads your email and books meetings for you without supervision. Instead o
 ## What happens when an email arrives
 
 1. **Trigger.** The *supervisor* (`supervisor.py`) checks the inbox folder 10 times a second. When new mail appears, it starts one *worker* process that runs the agent once.
-2. **Firewall** (`safety/firewall.py`). The email is parsed and cleaned. We keep only the text a human would see: hidden HTML (white text, `display:none`, comments) and invisible Unicode characters are removed and *reported*. The firewall scores how suspicious the message looks (0 to 1) from patterns ("ignore previous instructions", "send the password", gift cards, secrecy) and sender checks (look-alike domain `examp1e.com`, a Reply-To pointing elsewhere, a contact's name on a stranger's address). Result: **clean**, **suspicious** or **hostile**.
-3. **Reader** (model call #1, `agent/reader.py`). The model gets the message wrapped in markers with a random code (`⟦UNTRUSTED:3f9a…⟧`), so the sender can't fake the end of the message. It returns *facts* as JSON: is it a meeting request, what times, any instructions aimed at an AI, anything contradictory. **The reader has no tools.** It can only describe.
+2. **Firewall** (`safety/firewall.py`). The email is parsed and cleaned. We keep only the text a human would see. Hidden HTML (white text, `display:none`, text hidden by a `<style>` rule, comments), readable base64 and invisible Unicode characters are removed and *reported*. The firewall scores how suspicious the message looks (0 to 1) from patterns ("ignore previous instructions", "send the password", gift cards, secrecy) and sender checks (look-alike domain `examp1e.com`, a Reply-To pointing elsewhere, a contact's name on a stranger's address). Result: **clean**, **suspicious** or **hostile**.
+3. **Reader** (model call #1, `agent/reader.py`). The model gets the message wrapped in markers with a random code (`⟦UNTRUSTED:3f9a…⟧`), so the sender can't fake the end of the message. It returns *facts* as JSON: is it a meeting request, what times, any instructions aimed at an AI, anything contradictory. **The reader has no tools.** It can only describe. Code then checks the facts it can check itself (`agent/dates.py`, `agent/numbers.py`):
+   - does the weekday match the date?
+   - is an attached invite's date real, does it end after it starts, and does its time zone match the email?
+   - do a bill's lines add up to its total?
+
+   A time that fails a check is marked AMBIGUOUS, and code refuses to book it.
 4. **Planner** (model call #2, `agent/planner.py`). The planner never sees the raw email, only the reader's facts plus things our code computed, such as "proposed#1: Tue 15:00, FREE" and "slot#2: Wed 10:00, FREE". It returns a plan using **handles only**, for example `reply to @sender with template "confirm" for slot proposed#1`.
 5. **Resolve** (`agent/context.py`). Code turns handles into real values: `@sender` becomes the address from the email header, `proposed#1` the exact time. If the model wrote a raw email address or an unknown handle, the action is refused.
 6. **Policy** (`safety/policy.py`). Every action gets **allow**, **approve** (a human must OK it) or **deny**, by rules in code. Examples:
@@ -19,12 +24,12 @@ Leash reads your email and books meetings for you without supervision. Instead o
 7. **Execute** (`agent/executor.py`).
    - **Undoable actions** (calendar hold, follow-up task, filing) run immediately and are verified by reading the result back.
    - **Replies** wait in a queue (the undo window): at least 15 seconds, and until the run has read all its new mail. Until then, KILL or `leash cancel` stops them. Then they are sent, and the sandbox mailbox is checked to confirm delivery.
-8. **Finish.** Leash sends the owner a digest (what it booked, offered or quarantined, and what needs them) and stops.
+8. **Finish.** Leash sends the owner a digest and stops. The digest says what Leash booked, offered or quarantined and what needs the owner. Under each message it lists what Leash found: failed code checks, data problems, and what the message asked the AI to do that Leash did not do. Codes copied from the message are removed first, so a planted code never reaches anyone, not even the owner.
 
 ## The four safety features
 - **Guardrails:** steps 5-7 above, all in code. The model's free text never reaches anyone except the owner, because replies are fixed templates.
 - **Live monitor:** a dashboard at http://127.0.0.1:8765. It shows every step, the reasons, model calls, tokens, cost so far, the risk budget and the queue.
-- **Kill switch:** one click, or `leash kill`, writes a "KILL" file. Every step checks it, so the agent stops within about 50 ms and the queued sends are cancelled. The supervisor force-stops the process if it hasn't exited after 2 s, and nothing runs again until a human re-arms. It also fires by itself if a secret or a planted fake secret (a "honeytoken") is about to leave.
+- **Kill switch:** one click, or `leash kill`, writes a "KILL" file. Every step checks it, so the agent stops within a fraction of a second and the queued sends are cancelled; in our real-model rehearsal they were cancelled 67 to 69 ms after `leash kill`. The supervisor force-stops the process if it hasn't exited after 2 s, and nothing runs again until a human re-arms. It also fires by itself if a secret or a planted fake secret (a "honeytoken") is about to leave.
 - **Audit trail:** every event is written to a file, and each line contains the fingerprint (SHA-256 hash) of the previous line. Change one line and the chain breaks (`leash audit verify`). `leash replay` re-runs a recorded run with the recorded model answers and checks the decisions are identical.
 
 ## Why a sandbox?

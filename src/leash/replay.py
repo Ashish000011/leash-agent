@@ -1,10 +1,14 @@
 """`leash replay <run>`: re-run a recorded run offline and compare decisions.
 
 1. Read the original trace: the raw inputs, the calendar snapshot, the start
-   time and every model response.
-2. Start a fresh, empty sandbox on other ports and restore the calendar.
+   time, what Leash remembered from earlier runs (thread memory) and every
+   model response.
+2. Start a fresh, empty sandbox on other ports and restore the calendar and
+   the thread memory.
 3. Deliver the same raw messages and run the agent with the recorded model
-   responses (no network, no key) on a clock frozen at the original start.
+   responses (no network, no key). The clock follows the original run's
+   timeline step by step, so every prompt and every "is this slot too soon?"
+   check sees the same "now" as the first time.
 4. Compare every policy decision, in order, with the original.
 
 If the code, the policy or the sandbox behaves differently, the replay says
@@ -14,7 +18,10 @@ from __future__ import annotations
 
 import shutil
 import tempfile
+from collections import defaultdict, deque
 from datetime import datetime
+from email import message_from_string
+from email.utils import parseaddr
 from pathlib import Path
 
 from .agent.run import Runner
@@ -23,6 +30,7 @@ from .clock import Clock
 from .config import Config
 from .mailstore import MailStore
 from .sandbox.stack import SandboxStack
+from .store import Store
 
 
 def _decisions(path: Path) -> list[tuple[str, str, str]]:
@@ -61,9 +69,32 @@ def replay(cfg: Config, trace: Path, port_offset: int = 200, keep: bool = False)
         store = MailStore(rcfg.paths.mail)
         for key, raw in inputs:
             store.deliver(rcfg.owner_email, raw.encode("utf-8"), key=key)
-        clock = Clock(rcfg.timezone, datetime.fromisoformat(start["data"]["now"]))
+        # Thread memory: what Leash had offered in earlier runs, exactly as the original run looked it up.
+        raw_by_key = dict(inputs)
+        db = Store(rcfg.paths.db)
+        for r in records:
+            if r["type"] == "thread.memory":
+                d = r["data"]
+                sender = parseaddr(message_from_string(raw_by_key.get(r["step"], "")).get("From", ""))[1].lower()
+                db.reply_record(message_id=d["replies_to"], thread=d.get("thread", ""), msg_key="(earlier run)",
+                                to_addr=sender, template=d["earlier"], slots=d.get("offered", []),
+                                run_id="(earlier run)")
+        # The agent's "now" at every record of the original: its start time plus the time elapsed since.
+        t0, now0 = datetime.fromisoformat(start["ts"]), datetime.fromisoformat(start["data"]["now"])
+        timeline: dict[tuple[str, str], deque] = defaultdict(deque)
+        for r in records:
+            timeline[(r["type"], r["step"])].append(now0 + (datetime.fromisoformat(r["ts"]) - t0))
+        clock = Clock(rcfg.timezone, now0)
+
+        def follow(rec: dict) -> None:
+            q = timeline.get((rec["type"], rec["step"]))
+            if q:
+                when = q.popleft()
+                if when > clock.now():
+                    clock.jump(when)
+
         runner = Runner(rcfg, trigger=f"replay of {start['run']}", clock=clock, replay_trace=trace,
-                        send_digest=bool(stop.get("status") != "killed"))
+                        send_digest=bool(stop.get("status") != "killed"), on_event=follow)
         res = runner.run_once(keys=[k for k, _ in inputs])
         original, again = _decisions(trace), _decisions(res.trace)
         limit = len(original) if stop.get("status") == "killed" else max(len(original), len(again))

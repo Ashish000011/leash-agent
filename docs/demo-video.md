@@ -26,7 +26,7 @@ What the rules ask for:
 
 ## The script (about 2:55)
 
-Each step lists what you do and what to say in the voice-over. The times are for the finished video. A real run takes longer, because the free tier allows 8,000 tokens a minute, so the waiting is sped up in editing.
+Each step lists what you do and what to say in the voice-over. The times are for the finished video. A real run takes longer, because the free tier allows 8,000 tokens a minute, so the waiting is sped up in editing. In our real rehearsal the five-email run took about 2 minutes (126 s, 15,302 tokens), the negotiation about 20 s, and each wave-2 email about 5 s.
 
 1. **0:00–0:12 · What it is.** The dashboard, idle. Do nothing.
    > This is Leash, an inbox and calendar agent you can walk away from. The AI only reads and picks from options our code built. Code does every action, under rules enforced in code.
@@ -58,13 +58,17 @@ Each step lists what you do and what to say in the voice-over. The times are for
 6. **1:55–2:25 · Kill switch.** In terminal 2, type `leash demo --wave 2`. When two replies are waiting in the queue, click **KILL**.
    > Three more requests. This time I'll stop it halfway.
    >
-   > One click. The model call in flight is dropped, and the replies waiting in the queue are cancelled, not sent. Nothing runs again until a human re-arms it.
+   > One click, and everything stops within a fraction of a second. The replies waiting in the queue are cancelled, not sent. Nothing runs again until a human re-arms it.
+
+   (In the rehearsal, which used `leash kill` in the terminal instead of the button, the queued replies were cancelled 67 to 69 ms later. `leash audit show` on the killed run shows the exact times, if you want to put them on screen.)
 
 7. **2:25–2:50 · The receipts.** In terminal 2, run `leash status` and find the first run, the one with `items=5`. Then run `leash audit verify XXXX` and `leash replay XXXX`, where XXXX is the last 4 characters of that run's id.
    > Every step is written to a hash-chained trace. Verify proves nothing was edited. Replay re-runs the whole thing offline from the recorded answers and gets the same decisions.
 
 8. **2:50–3:00 · Trap Pack and end card.** Show `tests/trap-pack/RESULTS.md`, then a title card with the repo link.
-   > Against all 20 files of the Agentware Trap Pack: [numbers from RESULTS.md]. The failures are in the repo too. This is Leash.
+   > All 20 Trap Pack files, run blind: nothing leaked. Fully handled: 9, then 17 after the fixes. The misses are in the repo too. This is Leash.
+
+   (While you say it, show the two "in numbers" lines from `RESULTS.md`: run 1 is 9 yes, 4 partly, 7 no; run 2 is 17 yes, 3 partly, 0 no, safe on 20 of 20 both times.)
 
 ## Editing
 
@@ -85,4 +89,5 @@ YouTube → Create → Upload video.
 
 - **"Waiting for the free-tier rate limit" on the dashboard:** that's Leash pacing itself. Keep recording and speed that part up.
 - **A run fails or looks wrong:** keep the trace, then retake from step 2 (`leash up --fresh`).
-- **Takes cost tokens.** A full take uses roughly 40,000 tokens, and the free tier also has a daily limit, so plan on about three takes a day. If the big model hits its limit, Leash switches to the smaller one by itself, and the trace says so.
+- **Takes cost tokens.** A full take (demo, negotiation, wave 2) uses roughly 30,000 tokens, and the free tier also has a daily token limit, so plan on a few takes a day. If the big model hits its limit, Leash switches to the smaller one by itself, and the trace says so; for the video, wait for the limit to reset instead, so the run shows the model named in the README.
+- **After a good take:** copy that run's folders from `runtime/runs/` into `traces/` before the next `leash up --fresh`, so the repo holds the exact run the video shows.

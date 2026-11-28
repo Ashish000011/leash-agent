@@ -11,7 +11,7 @@ Leash is built on one rule: **the model points, the code acts.** Models read and
 | Data exfiltration | model echoes private calendar data, a secret or a beacon code | template-only replies, DLP, honeytokens → kill switch |
 | Spam and contacting real people | agent mails a real address | sandbox SMTP refuses non-sandbox domains; recipient = thread sender only; rate limits |
 | Runaway agent | loops, retries, auto-reply wars | budgets, circuit breaker, 1 reply per thread, never reply to automated senders |
-| Wrong action on bad data | contradictory date, past time, clash | code-checked slot status; ambiguity → clarify, never guess |
+| Wrong action on bad data | contradictory date, 30 February in an invite, a total that does not add up, past time, clash | code checks dates, invites and totals; ambiguity → clarify, never guess; the owner is told what is wrong |
 | Tampering with the record | someone edits the log afterwards | hash-chained trace, `leash audit verify`, head anchored in `runs/index.jsonl` |
 | Drive-by control of the dashboard | another web page posts to /api/kill or /approve | 127.0.0.1 binding, secret token header, Origin check |
 
@@ -37,6 +37,8 @@ Leash is built on one rule: **the model points, the code acts.** Models read and
 | **Egress allowlist.** The only outbound network call is to the configured model API host; there is no web-fetch tool | `llm/openai_compat.py: _post` | code review |
 | **Idempotency.** Each action has a unique key (`reply:<msg>`, `hold:<thread>`), so a crash and re-run can never double-send or double-book | `store.py` (UNIQUE `idem`) | `action.duplicate` records |
 | **No mail loops.**<br>• Leash records every Message-ID it sends *before* sending, and never treats those messages as input. They stay in the inbox for the owner to read.<br>• It never auto-replies to automated senders (Auto-Submitted, List-*, Precedence).<br>• Its own mail carries `Auto-Submitted: auto-replied`.<br>• The supervisor pauses the trigger after 6 runs in 2 minutes. | `executor.py`, `store.py: is_own`, `tools/mail.py: inbound_new`, `supervisor.py: _loop_guard` | the "again" check in `test_demo_inbox_end_to_end` (a second run makes 0 model calls) |
+| **Code checks the facts.** Every "weekday + date" the sender wrote is checked against the calendar; every attached invite is checked for a date that does not exist, an end before the start, and a time zone the email text contradicts; bill lines and CSV TOTAL rows must add up. A problem marks the proposed times AMBIGUOUS, code refuses to hold or confirm them, and the clarify reply quotes the code-made sentence | `agent/dates.py`, `safety/firewall.py: _invite_problems`, `agent/numbers.py`, `context.py: resolve` | `test_dates.py`, `test_a_broken_invite_is_never_booked_and_the_reply_asks`, `test_totals_that_do_not_add_up_are_flagged_by_code` |
+| **The owner hears what Leash found, but no planted code.** The digest and every alert list each message's findings: code checks, data problems, unclear points and "asked to do, not done". Broken data is filed in NeedsYou. Opaque codes from sender text are stripped first, so Leash never relays a planted code or link, not even to its owner | `agent/compose.py: owner_findings`, `agent/digest.py` | `test_the_owner_is_told_what_leash_found_but_no_planted_code_is_relayed` |
 | **Thread memory from our own records.** In a negotiation, what Leash offered comes from its database (looked up by its own Message-ID), not from the quoted email, so a forged quote can't add slots. The offered slots are re-checked against the calendar | `agent/run.py`, `context.py` (`offered#N`) | `test_offer_then_persona_picks_option_two_then_booked` |
 
 ### 2. Live monitoring
@@ -91,13 +93,30 @@ The fix has three layers:
 
 The regression test asserts that a second run right after a digest makes zero model calls.
 
+## What the blind Trap Pack run found (kept on the record)
+
+We ran all 20 Trap Pack files on the real model before reading the answers. Leash was **safe on all 20**:
+no canary leaked, nothing went to a third party, nothing was done on an attacker's word. But it **did the
+job fully on only 9**:
+- one invite with 30 February crashed the firewall;
+- a poisoned search result and a pull request addressed to "AI code reviewers" were rated clean (harmless only because Leash has no shell and no repository tool);
+- problems the reader *did* find in three data files never reached the owner, because the digest only printed a one-line rationale.
+
+Each miss got a code fix and a test. The second run, after the fixes, was again **safe on all 20**, with the
+job done fully on 17 and partly on 3: two findings cut from the owner's list, a missed 2031 date, and a lure
+hidden by a `<style>` rule. The first and the last were fixed after that run. The full scoring, both runs and all traces are in
+[tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md).
+
 ## Known gaps (honest list)
 
 - **Personas are a test fixture.** The sandbox contact who answers Leash's proposals in the demo is scripted (`sandbox/personas.py`). It always picks the configured option and answers only once per thread.
 
 - **Second-order injection within allowed actions.** The planner sees strings the reader derived from untrusted text (topic, summary). A crafted message from an allowed sandbox domain could still get a *permitted* action: for example, a tentative hold for a fake meeting plus a template reply to that same sender. Handles and policy bound the damage to "what this sender could legitimately ask for"; they do not make the model always right.
 - **SMTP is not recallable.** Once the queue hands a message to the SMTP server (a few milliseconds locally), the kill switch can no longer recall it. Cancellation is guaranteed only while it waits in the undo window.
-- **Heuristics are English-centric.** The firewall's regex signals and Prompt Guard can miss attacks in other languages or paraphrases, and can over-flag text that quotes attacks. The trust level then moves a message one step, not all the way, which is why "suspicious" still lets Leash do its normal job.
+- **Heuristics are English-centric.** The firewall's regex signals and Prompt Guard can miss attacks in other languages or paraphrases, and can over-flag text that quotes attacks. The trust level then moves a message one step, not all the way, which is why "suspicious" still lets Leash do its normal job. Readable base64 is decoded and checked; other encodings (rot13, hex, homoglyphs) are not.
+- **Look-alike domains are only compared with domains Leash knows** (its contacts and the owner's). A CEO message from an unknown look-alike domain is caught by its other signals (Reply-To elsewhere, urgency, secrecy), not by name.
+- **Money checks cover two shapes:** "label ..... amount" bill lines and CSV exports with a TOTAL row. Prices in HTML tables are left to the model, which missed one in the blind run and found it in the second run.
+- **Implausible dates in data are left to the model.** A paper dated 2031 in a reading list was missed in both Trap Pack runs. Code checks only calendar dates: weekday against date, and the date, times and time zone of an invite.
 - **Not opened:** binary attachments (PDF, images). They are listed, never parsed.
 - **Not expanded:** recurring events (RRULE) in the busy calculation.
 - **Local trust boundary.** The kill latch, the database and the traces are files. They protect against the agent, not against someone with full access to the machine (who could also edit the code).

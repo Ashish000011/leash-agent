@@ -144,6 +144,7 @@ def build_planner_view(cfg: Config, clock: Clock, item: ItemCtx, scheduler: Sche
             "ambiguities": [clip(x, 140) for x in brief.ambiguities[:5]],
             "pressure_tactics": [clip(x, 80) for x in brief.pressure[:3]],
             "data_quality_issues": [clip(x, 120) for x in brief.data_issues[:4]],
+            "checked_by_code": [clip(x, 160) for x in (brief.date_checks + brief.data_checks)[:5]],
             "calendar_invite_attached": bool(ins.invites),
         },
         "thread_history": ({"leash_sent_earlier": item.prior_template, "offered": offered}
