@@ -1,0 +1,83 @@
+"""Start and stop the whole sandbox (SMTP + CalDAV) and seed the fictional world."""
+from __future__ import annotations
+
+import shutil
+from datetime import date, datetime, timedelta
+from typing import Callable
+from zoneinfo import ZoneInfo
+
+from ..config import Config
+from ..mailstore import MailStore
+from ..tools.calendar import CalendarTool
+from .calendar_server import RadicaleServer
+from .mailserver import SandboxSMTP
+
+
+def calendar_tool(cfg: Config) -> CalendarTool:
+    return CalendarTool(cfg.host, cfg.port("caldav"), cfg.wld("sandbox.calendar_user", "jordan"), cfg.timezone)
+
+
+def seed_calendar(cfg: Config, cal: CalendarTool, today: date | None = None) -> int:
+    """Put the owner's busy blocks (from config/world.toml) on the calendar."""
+    tz = ZoneInfo(cfg.timezone)
+    today = today or datetime.now(tz).date()
+    count = 0
+    for i, ev in enumerate(cfg.world.get("seed_events", [])):
+        hh, mm = (int(x) for x in ev["start"].split(":"))
+        if ev.get("every_weekday"):
+            days = [today + timedelta(days=d) for d in range(0, 21) if (today + timedelta(days=d)).weekday() < 5]
+        else:
+            days = [today + timedelta(days=int(ev.get("days_from_today", 0)))]
+        for d in days:
+            start = datetime(d.year, d.month, d.day, hh, mm, tzinfo=tz)
+            end = start + timedelta(minutes=int(ev["minutes"]))
+            cal.put_event(f"seed-{i}-{d.isoformat()}", start, end, ev["title"], status="CONFIRMED", private=True)
+            count += 1
+    return count
+
+
+def reset_runtime(cfg: Config) -> None:
+    """Wipe sandbox state (mail, calendar, database, run traces). The kill latch is kept."""
+    rt = cfg.paths.runtime
+    for name in ("mail", "calendar", "runs", "logs", "web"):
+        shutil.rmtree(rt / name, ignore_errors=True)
+    for name in ("state.db", "state.db-wal", "state.db-shm", "radicale.ini", "supervisor.json"):
+        try:
+            (rt / name).unlink()
+        except FileNotFoundError:
+            pass
+
+
+class SandboxStack:
+    def __init__(self, cfg: Config, log: Callable[[str], None] | None = None):
+        self.cfg = cfg
+        self.log = log or (lambda _m: None)
+        self.store = MailStore(cfg.paths.mail)
+        self.smtp = SandboxSMTP(self.store, cfg.sandbox_domains, cfg.host, cfg.port("smtp"),
+                                log=lambda m: self.log(f"[smtp] {m}"))
+        self.radicale = RadicaleServer(cfg.paths.calendar, cfg.host, cfg.port("caldav"),
+                                       cfg.paths.runtime / "logs" / "radicale.log")
+        self.calendar = calendar_tool(cfg)
+
+    def start(self, seed: bool = True, today: date | None = None) -> None:
+        self.cfg.paths.runtime.mkdir(parents=True, exist_ok=True)
+        self.store.box(self.cfg.owner_email)
+        self.radicale.start()
+        created = self.calendar.ensure_calendar()
+        if created and seed:
+            n = seed_calendar(self.cfg, self.calendar, today)
+            self.log(f"[caldav] new calendar seeded with {n} busy blocks")
+        self.smtp.start()
+        self.log(f"[sandbox] SMTP on {self.cfg.host}:{self.cfg.port('smtp')}, "
+                 f"CalDAV on http://{self.cfg.host}:{self.cfg.port('caldav')}/")
+
+    def stop(self) -> None:
+        self.smtp.stop()
+        self.radicale.stop()
+
+    def __enter__(self) -> "SandboxStack":
+        self.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.stop()

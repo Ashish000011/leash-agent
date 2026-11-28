@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "leash-agent"
+version = "0.1.0"
+description = "Leash: an inbox & calendar agent you can walk away from. It books meetings from email on its own, inside a code-enforced safety layer."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+  "aiosmtpd>=1.4",    # sandbox SMTP server (the agent's mail can never leave the machine)
+  "radicale>=3.2",    # sandbox CalDAV calendar server
+  "icalendar>=6.0",   # read/write .ics calendar data
+  "tzdata>=2024.1",   # time-zone database (Windows has none built in)
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+leash = "leash.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+leash = ["monitor/static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,46 @@
+"""Mail tool: read the owner's sandbox inbox, file messages, send via SMTP."""
+from __future__ import annotations
+
+import email
+import smtplib
+from email import policy as email_policy
+from email.message import EmailMessage
+
+from ..config import Config
+from ..mailstore import MailStore
+
+
+class MailTool:
+    def __init__(self, cfg: Config, store: MailStore):
+        self.cfg = cfg
+        self.store = store
+        self.owner = cfg.owner_email
+        self.host = cfg.host
+        self.port = cfg.port("smtp")
+
+    # ---- inbox (scope mail.read / mail.label) --------------------------------
+    def list_new(self) -> list[str]:
+        return self.store.list_new(self.owner)
+
+    def claim(self, key: str) -> bytes | None:
+        return self.store.claim(self.owner, key)
+
+    def file(self, key: str, folder: str) -> str:
+        return str(self.store.file(self.owner, key, folder))
+
+    # ---- send (scope mail.send, irreversible) --------------------------------
+    def send(self, msg: EmailMessage, timeout: float = 10.0) -> dict:
+        with smtplib.SMTP(self.host, self.port, timeout=timeout) as smtp:
+            refused = smtp.send_message(msg)
+        return {"message_id": str(msg["Message-ID"]), "refused": {k: str(v) for k, v in refused.items()}}
+
+    def delivered(self, address: str, message_id: str) -> bool:
+        """Verification step: did the sandbox server really deliver it?"""
+        for path in self.store.all_messages(address):
+            try:
+                msg = email.message_from_bytes(path.read_bytes(), policy=email_policy.compat32)
+            except Exception:
+                continue
+            if (msg.get("Message-ID") or "").strip() == message_id.strip():
+                return True
+        return False

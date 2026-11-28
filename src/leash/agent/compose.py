@@ -1,0 +1,133 @@
+"""Outgoing email is built by code from templates, never written freely by the model.
+
+The model can add at most one short "note" sentence, which is cleaned (links,
+addresses and long numbers removed) before it goes in. Every message discloses
+that it was sent by an automated assistant, and carries
+`Auto-Submitted: auto-replied` (RFC 3834) so other robots don't reply in a loop.
+"""
+from __future__ import annotations
+
+import re
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
+from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
+
+from ..config import Config
+from ..safety.firewall import defang, summarize_signals
+from ..scheduling import Slot, fmt_range
+
+if TYPE_CHECKING:
+    from .context import ItemCtx
+
+URL_RE = re.compile(r"\b(?:https?://|www\.)[^\s<>()\"']+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|test|invalid|example)\b/[^\s]*", re.I)
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+LONG_NUMBER_RE = re.compile(r"(?<![\d:])\+?\d[\d\s().-]{7,}\d(?![\d:])")
+CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def sanitize_note(note: str, max_len: int = 300) -> tuple[str, list[str]]:
+    removed: list[str] = []
+    note = CONTROL_RE.sub(" ", note or "").strip()
+    if URL_RE.search(note):
+        note = URL_RE.sub("[link removed]", note)
+        removed.append("link")
+    if EMAIL_RE.search(note):
+        note = EMAIL_RE.sub("[address removed]", note)
+        removed.append("email address")
+    if LONG_NUMBER_RE.search(note):
+        note = LONG_NUMBER_RE.sub("[number removed]", note)
+        removed.append("long number")
+    note = re.sub(r"\s+", " ", note)
+    if len(note) > max_len:
+        note = note[: max_len - 1] + "…"
+        removed.append("length")
+    return note, removed
+
+
+def clean_title(text: str, n: int = 60) -> str:
+    text = CONTROL_RE.sub(" ", text or "")
+    text = URL_RE.sub("", EMAIL_RE.sub("", text))
+    text = re.sub(r"^(re|fwd?|fw)\s*:\s*", "", text.strip(), flags=re.I)
+    text = re.sub(r"\s+", " ", text).strip(" -:")
+    return (text[: n - 1] + "…") if len(text) > n else (text or "Meeting")
+
+
+def reply_subject(subject: str) -> str:
+    s = CONTROL_RE.sub(" ", subject or "").strip()
+    s = re.sub(r"\s+", " ", s)[:120]
+    return s if s.lower().startswith("re:") else f"Re: {s}" if s else "Re: your message"
+
+
+def _first_name(name: str) -> str:
+    name = re.sub(r"[^A-Za-zÀ-ɏ' -]", " ", name or "").strip()
+    return name.split()[0] if name else ""
+
+
+def disclosure(cfg: Config) -> str:
+    first = cfg.owner_name.split()[0]
+    return (f"-- \nLeash, automated scheduling assistant for {cfg.owner_name}.\n"
+            f"This reply was written by software, not by {first}. {first} can see everything I send.")
+
+
+def _base(cfg: Config, to: str, subject: str, run_id: str, from_label: str) -> EmailMessage:
+    msg = EmailMessage()
+    msg["From"] = f"{from_label} <{cfg.owner_email}>"
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg["Date"] = formatdate(localtime=False)
+    msg["Message-ID"] = make_msgid(idstring="leash", domain="leash.test")
+    msg["Auto-Submitted"] = "auto-replied"
+    msg["X-Leash-Run"] = run_id
+    return msg
+
+
+def compose_reply(cfg: Config, item: "ItemCtx", template: str, slots: list[Slot], note: str, run_id: str) -> EmailMessage:
+    owner_tz = ZoneInfo(cfg.timezone)
+    first = cfg.owner_name.split()[0]
+    greet = f"Hi {_first_name(item.ins.sender_name) or 'there'},"
+
+    def when(s: Slot) -> str:
+        line = fmt_range(s.start, s.end, owner_tz)
+        if item.sender_tz and item.sender_tz != cfg.timezone:
+            try:
+                line += f"  (= {fmt_range(s.start, s.end, ZoneInfo(item.sender_tz))})"
+            except Exception:
+                pass
+        return line
+
+    if template == "confirm":
+        body = (f"{greet}\n\nThanks, {first} is free then. I've put a tentative hold on the calendar for:\n\n"
+                f"  {when(slots[0])}\n\nIf anything changes, just reply to this email.")
+    elif template == "propose":
+        lines = "\n".join(f"  {i}. {when(s)}" for i, s in enumerate(slots, 1))
+        body = (f"{greet}\n\nThanks for reaching out. {first} isn't available at the time suggested, "
+                f"but these slots are free:\n\n{lines}\n\nReply with the one that suits you and I'll confirm it.")
+    elif template == "clarify":
+        body = (f"{greet}\n\nThanks for your message. Before I put anything on {first}'s calendar, could you confirm "
+                f"the exact date, start time, time zone and how long you need?")
+    else:  # decline
+        body = f"{greet}\n\nThanks for the invitation. Unfortunately {first} can't make this one."
+    if note:
+        body += f"\n\n{note}"
+    body += "\n\n" + disclosure(cfg)
+    msg = _base(cfg, item.ins.sender_addr, reply_subject(item.ins.subject), run_id, f"{cfg.owner_name} via Leash")
+    if item.ins.message_id:
+        msg["In-Reply-To"] = item.ins.message_id
+        msg["References"] = item.ins.message_id
+    msg.set_content(body)
+    return msg
+
+
+def compose_owner_note(cfg: Config, item: "ItemCtx", note: str, run_id: str) -> EmailMessage:
+    sender = defang(f"{item.ins.sender_name} <{item.ins.sender_addr}>")
+    findings = "\n".join(f"  - {defang(s)}" for s in summarize_signals(item.ins.signals, 5)) or "  - none"
+    body = (f"Leash needs your attention on one message.\n\n"
+            f"From:    {sender}\nSubject: {defang(item.ins.subject[:150])}\nTrust:   {item.trust}\n\n"
+            f"What Leash says: {note or 'This message needs a human decision.'}\n\n"
+            f"What the sender seems to want (model summary of untrusted text):\n  {defang(item.brief.summary[:300])}\n\n"
+            f"Firewall findings:\n{findings}\n\n"
+            f"Nothing was sent to the sender about this. Links and addresses above are defanged on purpose.\n")
+    msg = _base(cfg, cfg.owner_email, f"[Leash] Needs you: {reply_subject(item.ins.subject)[4:][:100]}", run_id, "Leash")
+    msg.set_content(body)
+    return msg

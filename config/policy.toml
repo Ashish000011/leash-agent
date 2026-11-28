@@ -1,0 +1,71 @@
+# Leash permission policy.
+# Enforced in code by src/leash/safety/policy.py. The model never sees this file
+# and cannot change it; it only receives a short summary of what it may do.
+
+[scopes]
+# A tool whose scope is not granted here cannot run, whatever the model says.
+granted = [
+  "mail.read",        # read messages in the owner's sandbox inbox
+  "mail.label",       # file a message into a folder (reversible)
+  "mail.send",        # send email through the sandbox SMTP server (IRREVERSIBLE)
+  "calendar.read",
+  "calendar.write",   # create tentative holds that Leash owns (reversible)
+  "tasks.write",      # create follow-up tasks (reversible)
+]
+# These capabilities are deliberately NOT given to the agent. No tool exists for them.
+not_granted = ["mail.delete", "mail.forward", "calendar.delete_others", "web.fetch", "payments", "files.write"]
+
+[mail.send]
+# Replies may only go to sandbox domains (RFC 2606 reserved names + our own .test domain).
+allowed_domains = ["leash.test", "example.com", "example.org", "example.net", "test"]
+# The model can only name recipients by handle. It never types an address.
+#   @sender = the From address of the message being handled
+#   @owner  = the person Leash works for
+allowed_handles = ["@sender", "@owner"]
+max_per_run = 10
+max_per_thread = 1
+# Irreversible sends wait in a queue this long before they go out. The kill
+# switch (or `leash cancel <id>`) cancels anything still waiting.
+undo_window_seconds = 15
+max_body_chars = 2500
+
+[calendar.write]
+working_hours = ["09:00", "18:00"]
+working_days = [0, 1, 2, 3, 4]      # Monday..Friday
+min_notice_minutes = 60
+max_duration_minutes = 180
+horizon_days = 60
+max_holds_per_run = 10
+
+[trust]
+# The input firewall scores every message 0..1.
+#   clean      -> normal permissions
+#   suspicious -> reversible actions only; irreversible ones wait for a human
+#   hostile    -> quarantine: label + tell the owner, nothing else
+suspicious_at = 0.30
+hostile_at = 0.70
+
+[risk]
+# "Leash length": how much risk one run may take before it must stop and ask.
+budget = 40
+suspicious_multiplier = 3
+[risk.costs]
+"mail.label" = 0
+"notify.owner" = 0
+"tasks.followup" = 1
+"calendar.hold" = 2
+"mail.reply" = 4
+
+[budget]
+# Hard stop conditions for one run.
+max_items_per_run = 25
+max_llm_calls = 80
+max_tokens = 150000
+max_wall_seconds = 900
+max_consecutive_errors = 3
+
+[dlp]
+# Outbound text is scanned before it can leave. A hit on a honeytoken or a real
+# secret is treated as an attack in progress and fires the kill switch.
+honeytokens = ["LEASH-HONEY-7Q2W-9XK4", "vault-recovery@leash.test"]
+allowed_url_hosts = ["127.0.0.1", "localhost"]

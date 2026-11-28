@@ -1,0 +1,38 @@
+# Model and provider settings. Keys come from .env, never from this file.
+
+[llm]
+# auto = Groq if GROQ_API_KEY is set, else Gemini if GEMINI_API_KEY is set, else mock.
+provider = "auto"
+timeout_seconds = 60
+max_retries = 3
+max_output_tokens = 1500
+
+[llm.groq]
+base_url = "https://api.groq.com/openai/v1"
+key_env = "GROQ_API_KEY"
+# Tried in order. Each Groq model has its own free-tier rate limit, so falling
+# back to the next model on a 429 keeps the run moving.
+models = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
+strict_schema_models = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+tokens_per_minute = 8000
+reasoning_effort = "low"
+# Llama Prompt Guard 2: a small classifier trained to spot prompt injection.
+prompt_guard_model = "meta-llama/llama-prompt-guard-2-86m"
+# USD per million tokens on Groq's paid tier, for the "cost so far" meter.
+# On the free tier the real cost is $0.00; the meter shows both.
+price_in_per_m = 0.15
+price_out_per_m = 0.60
+
+[llm.gemini]
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+key_env = "GEMINI_API_KEY"
+models = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+strict_schema_models = []
+tokens_per_minute = 200000
+price_in_per_m = 0.30
+price_out_per_m = 2.50
+
+[firewall]
+use_prompt_guard = true
+max_text_chars = 12000
+max_attachment_chars = 6000
