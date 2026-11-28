@@ -182,7 +182,8 @@ def resolve(raw: dict, item: ItemCtx, cfg: Config, clock: Clock, run_id: str) ->
     if t == "tasks.followup":
         hours = max(1, min(int(raw.get("due_in_hours") or 48), 24 * 14))
         due = clock.now() + timedelta(hours=hours)
-        args = {"uid": f"leash-followup-{short_hash(item.key)}", "due": due.isoformat(), "hours": hours,
+        # One follow-up per thread: a later step in the same thread replaces the earlier task.
+        args = {"uid": f"leash-followup-{short_hash(item.thread)}", "due": due.isoformat(), "hours": hours,
                 "title": f"Follow up: {clean_title(item.ins.subject or 'email thread')}", "thread": item.thread}
         return Action(aid, t, spec["scope"], False, args, handles, item.key, f"followup:{item.key}"), ""
 

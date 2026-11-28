@@ -154,7 +154,8 @@ class CalendarTool:
         cal.add_component(ev)
         return self._put(uid, cal.to_ical(), create_only)
 
-    def put_todo(self, uid: str, due: datetime, title: str, description: str = "", thread: str = "") -> int:
+    def put_todo(self, uid: str, due: datetime, title: str, description: str = "", thread: str = "",
+                 replace: bool = True) -> int:
         cal = Calendar()
         cal.add("prodid", "-//Leash//sandbox//EN")
         cal.add("version", "2.0")
@@ -169,7 +170,8 @@ class CalendarTool:
         if thread:
             todo.add("x-leash-thread", thread)
         cal.add_component(todo)
-        return self._put(uid, cal.to_ical(), True)
+        # Follow-ups are Leash's own tasks (UID prefix leash-), so replacing one is safe.
+        return self._put(uid, cal.to_ical(), create_only=not (replace and uid.startswith("leash-")))
 
     def _put(self, uid: str, ics: bytes, create_only: bool) -> int:
         headers = {"Content-Type": "text/calendar; charset=utf-8"}
