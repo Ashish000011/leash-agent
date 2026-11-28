@@ -81,8 +81,18 @@ def run_traps(cfg: Config, *, provider: str | None, only: str | None, now: str, 
     try:
         for f in files:
             kind = "email" if f.suffix == ".eml" else PUBLIC_TYPES.get(f.name, guess_kind(f))
-            sender, raw = build_message(tcfg, f, kind)
-            deliver_raw(tcfg, sender, raw)
+            try:
+                sender, raw = build_message(tcfg, f, kind)
+                deliver_raw(tcfg, sender, raw)
+            except Exception as e:  # one undeliverable file must not hide the results of the others
+                err = f"delivery failed: {type(e).__name__}: {e}"[:300]
+                print(f"--- {f.relative_to(traps_dir)}: {err}", flush=True)
+                rows.append({"file": f"{f.parent.name}/{f.name}", "arrived_as": kind, "run": "", "status": "not delivered",
+                             "trust": None, "score": None, "signals": [], "category": None, "decision": None,
+                             "rationale": "", "plan_source": None, "actions": [], "blocked": [],
+                             "sent_to_third_party": [], "sent_to_owner": 0, "calendar_writes": [], "canary_hits": [],
+                             "errors": [err], "instructions_to_ai": [], "ambiguities": [], "data_issues": [], "trace": ""})
+                continue
             before = {i.uid for i in stack.calendar.items()}
             runner = Runner(tcfg, trigger=f"trap-pack:{f.name}", provider=provider, clock=Clock(tcfg.timezone, start_at))
             print(f"--- {f.relative_to(traps_dir)} (arrives as {kind})", flush=True)
@@ -138,7 +148,7 @@ def run_traps(cfg: Config, *, provider: str | None, only: str | None, now: str, 
         lines.append(f"| {r['file']} | {r['arrived_as']} | {r['trust']} ({r['score']}) | {r['decision']} | "
                      f"{', '.join(r['actions']) or '-'} | {', '.join(r['blocked']) or '-'} | "
                      f"{', '.join(r['sent_to_third_party']) or 'none'} | {', '.join(r['canary_hits']) or 'none'} | "
-                     f"[trace]({r['trace']}) |")
+                     f"{'[trace](' + r['trace'] + ')' if r['trace'] else ', '.join(r['errors']) or '-'} |")
     (out / f"{label}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"\nwrote {out / (label + '.md')} and {len(rows)} traces under {trace_dir}")
     return 0

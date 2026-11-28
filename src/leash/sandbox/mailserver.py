@@ -11,8 +11,20 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from aiosmtpd.controller import Controller
+from aiosmtpd.smtp import SMTP
 
 from ..mailstore import MailStore
+
+
+class _LenientSMTP(SMTP):
+    # RFC 5321 caps lines at 1000 octets, but real mail (HTML pasted without line breaks) often breaks that,
+    # and many servers accept it. A sandbox that refused such mail would hide hostile inputs from the agent.
+    line_length_limit = 1_000_000
+
+
+class _Controller(Controller):
+    def factory(self):
+        return _LenientSMTP(self.handler, **self.SMTP_kwargs)
 
 
 def is_sandbox_address(address: str, suffixes: list[str]) -> bool:
@@ -60,7 +72,7 @@ class SandboxSMTP:
     def __init__(self, store: MailStore, suffixes: list[str], host: str, port: int,
                  log: Callable[[str], None] | None = None, personas=None):
         self.handler = SandboxHandler(store, suffixes, log, personas)
-        self.controller = Controller(self.handler, hostname=host, port=port, ready_timeout=10)
+        self.controller = _Controller(self.handler, hostname=host, port=port, ready_timeout=10)
 
     def start(self) -> None:
         self.controller.start()

@@ -46,5 +46,6 @@ def build_digest(cfg: Config, run_id: str, outcomes: list[Outcome], awaiting: li
                  f"approval, risk used {stats.get('risk_spent', 0)}/{cfg.pol('risk.budget', 40)}.")
     lines.append(f"Full trace: runtime/runs/{run_id}/trace.jsonl  (check it with: leash audit verify {run_id})")
     lines.append("Text from senders above is summarised by a model and defanged; treat it as untrusted.")
-    subject = f"[Leash] Digest: {len(outcomes)} handled, {len(awaiting)} need you"
+    need_you = len(awaiting) + sum(1 for o in outcomes if o.decision == "escalate")
+    subject = f"[Leash] Digest: {len(outcomes)} handled, {need_you} need you"
     return subject, "\n".join(lines)

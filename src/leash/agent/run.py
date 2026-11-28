@@ -274,6 +274,11 @@ class Runner:
 
     def _finish(self, outcomes: list[Outcome], status: str, stop_reason: str) -> None:
         cfg, audit = self.cfg, self.audit
+        for o in outcomes:  # report final statuses: by now queued replies were sent, cancelled or failed
+            for a in o.actions:
+                row = self.store.action(a["id"]) if a.get("id") else None
+                if row is not None:
+                    a["status"] = row["status"]
         awaiting = [r for r in self.store.pending_actions(self.run_id) if r["status"] == "awaiting_approval"]
         counters = self._counters()
         subject, body = build_digest(cfg, self.run_id, outcomes, awaiting, stop_reason, counters)
