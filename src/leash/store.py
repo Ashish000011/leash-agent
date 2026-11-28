@@ -26,6 +26,13 @@ CREATE TABLE IF NOT EXISTS messages (
   status TEXT, category TEXT, trust TEXT, score REAL, decision TEXT, folder TEXT,
   summary TEXT, updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS sent_messages (
+  message_id TEXT PRIMARY KEY, kind TEXT, run_id TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS sent_replies (
+  message_id TEXT PRIMARY KEY, thread TEXT, msg_key TEXT, to_addr TEXT, template TEXT,
+  slots TEXT, run_id TEXT, created_at TEXT
+);
 CREATE TABLE IF NOT EXISTS actions (
   id TEXT PRIMARY KEY, run_id TEXT, msg_key TEXT, type TEXT, args TEXT, irreversible INTEGER,
   status TEXT, verdict TEXT, rule TEXT, reason TEXT, risk INTEGER, idem TEXT UNIQUE,
@@ -80,6 +87,29 @@ class Store:
             cols = ", ".join(["key", *fields])
             marks = ", ".join("?" for _ in range(len(fields) + 1))
             self.x(f"INSERT INTO messages({cols}) VALUES ({marks})", key, *fields.values())
+
+    # ---- Leash's own outgoing mail (so it never reads its own messages as input) --
+    def sent_record(self, message_id: str, kind: str, run_id: str) -> None:
+        self.x("INSERT OR IGNORE INTO sent_messages(message_id, kind, run_id, created_at) VALUES (?,?,?,?)",
+               message_id.strip(), kind, run_id, utcnow())
+
+    def is_own(self, message_id: str) -> bool:
+        return bool(message_id) and bool(self.q("SELECT 1 FROM sent_messages WHERE message_id=?", message_id.strip()))
+
+    # ---- thread memory: what Leash itself sent ----------------------------------
+    def reply_record(self, *, message_id: str, thread: str, msg_key: str, to_addr: str, template: str,
+                     slots: list, run_id: str) -> None:
+        self.x("INSERT OR REPLACE INTO sent_replies(message_id, thread, msg_key, to_addr, template, slots, run_id,"
+               " created_at) VALUES (?,?,?,?,?,?,?,?)", message_id.strip(), thread, msg_key, to_addr.lower(),
+               template, json.dumps(slots), run_id, utcnow())
+
+    def find_reply(self, message_ids: list[str]) -> sqlite3.Row | None:
+        ids = [m.strip() for m in message_ids if m and m.strip()]
+        if not ids:
+            return None
+        marks = ",".join("?" for _ in ids)
+        rows = self.q(f"SELECT * FROM sent_replies WHERE message_id IN ({marks}) ORDER BY created_at DESC", *ids)
+        return rows[0] if rows else None
 
     # ---- actions (commit queue) ---------------------------------------------
     def action_insert(self, *, id: str, run_id: str, msg_key: str, type: str, args: dict, irreversible: bool,

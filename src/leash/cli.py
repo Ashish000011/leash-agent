@@ -43,7 +43,7 @@ def cmd_up(args) -> int:
     cfg = _cfg()
     if args.fresh:
         reset_runtime(cfg)
-    stack = SandboxStack(cfg, log=print)
+    stack = SandboxStack(cfg, log=print, personas=not args.no_personas)
     stack.start(today=_clock(cfg, args.now).now().date() if args.now else None)
     dash = None
     try:
@@ -77,6 +77,7 @@ PROGRESS = {
     "trigger.inbox": lambda d: f"trigger: {d.get('new_messages')} new message(s) in the inbox",
     "firewall.verdict": lambda d: f"firewall: {d.get('from')} | trust={d.get('trust')} score={d.get('score')}",
     "trust.tightened": lambda d: f"trust tightened to {d.get('final')} by the reader's findings",
+    "thread.memory": lambda d: f"thread memory: this answers Leash's earlier {d.get('earlier')} ({len(d.get('offered', []))} slots offered)",
     "plan.proposed": lambda d: f"plan: {d.get('plan', {}).get('decision')} ({d.get('source')})",
     "action.refused": lambda d: f"REFUSED {d.get('planned', {}).get('type')}: {d.get('reason')}",
     "action.denied": lambda d: f"DENIED {d['action']['type']} [{d['verdict']['rule']}]: {d['verdict']['reason']}",
@@ -272,6 +273,7 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("up", help="start the sandbox, the live dashboard and the inbox watcher")
     s.add_argument("--fresh", action="store_true", help="wipe sandbox state first")
     s.add_argument("--no-watch", action="store_true", help="only run the sandbox, never start the agent")
+    s.add_argument("--no-personas", action="store_true", help="sandbox contacts never answer Leash's proposals")
     s.add_argument("--provider", help="groq | gemini | mock (default: auto)")
     s.add_argument("--now", help="simulate this start time, ISO 8601")
     s.set_defaults(fn=cmd_up)

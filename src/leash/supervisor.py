@@ -45,7 +45,34 @@ class Supervisor:
         self._sim_start = datetime.fromisoformat(now.replace("Z", "+00:00")) if now else None
         self._real_start = time.time()
         self.state_file = cfg.paths.runtime / "supervisor.json"
+        self._starts: list[float] = []
+        self._paused_until = 0.0
         self._write_state()
+
+    def _has_inbound_mail(self) -> bool:
+        """New mail from the outside world. Leash's own digests and notes never trigger a run."""
+        if not self.mail.list_new(self.cfg.owner_email):
+            return False
+        from .store import Store
+        from .tools.mail import MailTool
+        if not self.cfg.paths.db.exists():
+            return True
+        inbound, _ = MailTool(self.cfg, self.mail).inbound_new(Store(self.cfg.paths.db).is_own)
+        return bool(inbound)
+
+    def _loop_guard(self) -> bool:
+        """Circuit breaker on the trigger itself: too many runs too fast means something is wrong."""
+        now = time.monotonic()
+        if now < self._paused_until:
+            return False
+        self._starts = [t for t in self._starts if now - t < 120]
+        if len(self._starts) >= 6:
+            self._paused_until = now + 300
+            self.audit.write("trigger.loop_guard", runs_last_2_min=len(self._starts), paused_s=300,
+                             note="more than 6 runs in 2 minutes: not starting more for 5 minutes")
+            self.log("[supervisor] LOOP GUARD: 6 runs in 2 minutes; pausing the trigger for 5 minutes")
+            return False
+        return True
 
     def _write_state(self) -> None:
         state = {"pid": os.getpid(), "worker_pid": self.proc.pid if self.proc else None, "run_id": self.run_id,
@@ -108,8 +135,9 @@ class Supervisor:
                         self.proc.kill()
                         self.audit.write("watchdog.timeout", run=self.run_id, limit_s=self.max_wall)
                         self.log("[supervisor] watchdog: run exceeded its time limit and was terminated")
-                elif not self.ks.engaged() and self.mail.list_new(self.cfg.owner_email):
+                elif not self.ks.engaged() and self._has_inbound_mail() and self._loop_guard():
                     self._stop.wait(1.5)  # let a burst of mail land so one run handles all of it
+                    self._starts.append(time.monotonic())
                     self._start_worker()
                 self._stop.wait(0.1)
             except KeyboardInterrupt:

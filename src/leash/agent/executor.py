@@ -100,9 +100,16 @@ class Executor:
                 result = {"uid": args["uid"], "http": http, "verified": self.cal.get(args["uid"]) is not None}
             elif type_ in ("mail.reply", "notify.owner"):
                 msg = parse_raw_message(args["raw"])
+                # Record our own Message-ID *before* sending, so neither the supervisor nor a
+                # later run ever mistakes Leash's own mail for new input (no mail loops).
+                self.store.sent_record(args["message_id"], args.get("kind", type_), self.audit.run_id)
                 sent = self.ks.run_cancellable(self.mail.send, msg, timeout=30, where="smtp send")
                 delivered = self.mail.delivered(args["to"], args["message_id"])
                 result = {**sent, "to": args["to"], "delivered": delivered, "verified": delivered}
+                if type_ == "mail.reply":  # thread memory: remember what we offered, for the sender's answer
+                    self.store.reply_record(message_id=args["message_id"], thread=args.get("thread", ""),
+                                            msg_key=msg_key, to_addr=args["to"], template=args.get("template", ""),
+                                            slots=args.get("slot_times", []), run_id=self.audit.run_id)
             else:
                 raise RuntimeError(f"no executor for {type_}")
         except Killed:

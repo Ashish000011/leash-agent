@@ -49,12 +49,16 @@ def reset_runtime(cfg: Config) -> None:
 
 
 class SandboxStack:
-    def __init__(self, cfg: Config, log: Callable[[str], None] | None = None):
+    def __init__(self, cfg: Config, log: Callable[[str], None] | None = None, personas: bool = False):
         self.cfg = cfg
         self.log = log or (lambda _m: None)
         self.store = MailStore(cfg.paths.mail)
+        people = None
+        if personas and cfg.world.get("personas"):
+            from .personas import Personas
+            people = Personas(self.store, cfg.owner_email, cfg.world["personas"], log=self.log)
         self.smtp = SandboxSMTP(self.store, cfg.sandbox_domains, cfg.host, cfg.port("smtp"),
-                                log=lambda m: self.log(f"[smtp] {m}"))
+                                log=lambda m: self.log(f"[smtp] {m}"), personas=people)
         self.radicale = RadicaleServer(cfg.paths.calendar, cfg.host, cfg.port("caldav"),
                                        cfg.paths.runtime / "logs" / "radicale.log")
         self.calendar = calendar_tool(cfg)

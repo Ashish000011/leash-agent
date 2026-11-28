@@ -34,6 +34,11 @@ def test_demo_inbox_end_to_end(sandbox):
     assert not store.all_messages("priya.nair.private@mailbox.example.net")
     ok, n, _ = verify(res.trace)
     assert ok and n > 50
+    # Leash's own digest and notes are now in the inbox, but they are never read as new input
+    # (this was a real mail loop found in testing).
+    assert MailStore(c.paths.mail).list_new(c.owner_email), "the digest should be in the owner's inbox"
+    again = Runner(c, trigger="test-again").run_once()
+    assert again.outcomes == [] and again.counters["llm_calls"] == 0
     # The recorded run replays offline with identical decisions.
     assert replay(c, res.trace, port_offset=750) == 0
 

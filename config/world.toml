@@ -33,6 +33,15 @@ name = "Dana Whitfield"
 email = "dana@northwind.example.com"
 note = "partner"
 
+# Sandbox personas: fictional contacts who answer Leash's "pick a slot" emails, so a
+# whole negotiation runs unattended in the demo. Test fixture only (src/leash/sandbox/personas.py):
+# a persona answers only mail from Leash, only once per thread.
+[[personas]]
+name = "Arjun Mehta"
+email = "arjun.mehta@example.org"
+pick_option = 2
+delay_seconds = 6
+
 # Busy blocks seeded into the calendar, relative to the day the sandbox is created.
 [[seed_events]]
 title = "Team standup"

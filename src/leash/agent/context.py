@@ -59,6 +59,9 @@ class ItemCtx:
     recipients: dict[str, str] = field(default_factory=dict)
     busy: list[Busy] = field(default_factory=list)
     sender_tz: str = ""
+    # thread memory: what Leash itself sent earlier in this thread (from the database, not from the email)
+    prior_template: str = ""
+    offered: list[tuple] = field(default_factory=list)
 
 
 def short_hash(text: str) -> str:
@@ -97,8 +100,14 @@ def build_planner_view(cfg: Config, clock: Clock, item: ItemCtx, scheduler: Sche
         item.slots[h] = Slot(h, p.start, p.end, status, why)
         proposed.append({"handle": h, "when": fmt_range(p.start, p.end, tz), "status": status, "why": why,
                          "sender_wrote_untrusted": clip(p.text, 80)})
+    offered = []
+    for k, (s, e) in enumerate(item.offered[:3], 1):
+        h = f"offered#{k}"
+        status, why = scheduler.evaluate(s, e, item.busy, ignore_thread=item.thread)
+        item.slots[h] = Slot(h, s, e, status, why)
+        offered.append({"handle": h, "when": fmt_range(s, e, tz), "status": status, "why": why})
     alternatives = []
-    is_meeting = brief.is_request or brief.category in MEETING_CATEGORIES
+    is_meeting = brief.is_request or brief.category in MEETING_CATEGORIES or bool(offered)
     if is_meeting and item.trust != "hostile":
         now = clock.now()
         future = [p.start for p in brief.proposed if p.start > now]
@@ -135,6 +144,8 @@ def build_planner_view(cfg: Config, clock: Clock, item: ItemCtx, scheduler: Sche
             "data_quality_issues": [clip(x, 120) for x in brief.data_issues[:4]],
             "calendar_invite_attached": bool(ins.invites),
         },
+        "thread_history": ({"leash_sent_earlier": item.prior_template, "offered": offered}
+                           if item.prior_template else None),
         "proposed": proposed,
         "alternatives": alternatives,
         "recipients": sorted(item.recipients),

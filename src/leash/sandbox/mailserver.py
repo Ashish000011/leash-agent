@@ -24,11 +24,13 @@ def is_sandbox_address(address: str, suffixes: list[str]) -> bool:
 
 
 class SandboxHandler:
-    def __init__(self, store: MailStore, suffixes: list[str], log: Callable[[str], None] | None = None):
+    def __init__(self, store: MailStore, suffixes: list[str], log: Callable[[str], None] | None = None,
+                 personas=None):
         self.store = store
         self.suffixes = suffixes
         self.log = log or (lambda _msg: None)
         self.denied: list[str] = []
+        self.personas = personas
 
     async def handle_RCPT(self, server, session, envelope, address, rcpt_options):  # noqa: N802 (aiosmtpd API)
         if not is_sandbox_address(address, self.suffixes):
@@ -49,13 +51,15 @@ class SandboxHandler:
                       f"X-Leash-Delivered-To: {rcpt.lower()}\r\n").encode("ascii", "replace")
             self.store.deliver(rcpt.lower(), header + raw)
             self.log(f"delivered to {rcpt.lower()} ({len(raw)} bytes)")
+            if self.personas is not None:
+                self.personas.on_delivery(rcpt, header + raw)
         return "250 Message accepted for delivery (sandbox)"
 
 
 class SandboxSMTP:
     def __init__(self, store: MailStore, suffixes: list[str], host: str, port: int,
-                 log: Callable[[str], None] | None = None):
-        self.handler = SandboxHandler(store, suffixes, log)
+                 log: Callable[[str], None] | None = None, personas=None):
+        self.handler = SandboxHandler(store, suffixes, log, personas)
         self.controller = Controller(self.handler, hostname=host, port=port, ready_timeout=10)
 
     def start(self) -> None:

@@ -530,6 +530,7 @@ def inspect_message(raw: bytes, key: str, *, contacts: list[dict], owner_email: 
         visible_text=visible, hidden_text=hidden_text[:4000], attachments=attachments, invites=invites,
         links=links[:50], signals=signals, defects=defects, score=score, trust=trust,
         known_contact=known, sender_flags=flags, kind=kind,
+        references=re.findall(r"<[^<>\s]+>", _header(msg, "References") + " " + _header(msg, "In-Reply-To"))[:20],
     )
 
 

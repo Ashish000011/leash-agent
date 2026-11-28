@@ -28,6 +28,24 @@ DATE_DM_RE = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun
 DATE_MD_RE = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?", re.I)
 ISO_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?")
 WEEKDAY_RE = re.compile(r"\b(next\s+)?(mon|tues|wednes|thurs|fri|satur|sun)day\b", re.I)
+# A quoted line from Leash's own "propose" template:  "> 2. Tue 01 Dec 2026, 10:00-11:00 IST"
+OPTION_LINE_RE = re.compile(r"^[>\s]*(\d)\.\s+[A-Z][a-z]{2} (\d{2}) ([A-Z][a-z]{2}) (\d{4}), (\d{2}):(\d{2})-(\d{2}):(\d{2}) ([A-Z]{2,5})", re.M)
+PICK_RE = re.compile(r"\b(?:option|number|slot|choice)\s*#?\s*(\d)\b|\b(first|second|third)\s+(?:one|option|slot)\b", re.I)
+
+
+def _picked_option(body: str) -> tuple[dict, int] | None:
+    options = {int(m.group(1)): m for m in OPTION_LINE_RE.finditer(body)}
+    pick = PICK_RE.search(body)
+    if not options or not pick:
+        return None
+    n = int(pick.group(1)) if pick.group(1) else {"first": 1, "second": 2, "third": 3}[pick.group(2).lower()]
+    m = options.get(n)
+    if m is None:
+        return None
+    month = MONTHS.index(m.group(3)[:3].lower()) + 1
+    minutes = (int(m.group(7)) * 60 + int(m.group(8))) - (int(m.group(5)) * 60 + int(m.group(6)))
+    return ({"start_local": f"{m.group(4)}-{month:02d}-{int(m.group(2)):02d}T{m.group(5)}:{m.group(6)}",
+             "timezone": TZ_WORDS.get(m.group(9).lower(), ""), "text": f"option {n}"}, max(minutes, 15))
 
 
 def _untrusted_block(text: str) -> str:
@@ -108,6 +126,9 @@ def mock_reader(prompt: str, now: datetime) -> dict:
         m = re.search(r"\b(an|one|1|half an|two|2)\s*-?\s*(hour|hr)s?\b", low)
         if m:
             dur = {"half an": 30, "two": 120, "2": 120}.get(m.group(1), 60)
+    picked = _picked_option(body)
+    if picked and category != "phishing_or_scam":
+        category, times, dur = "meeting_request", [picked[0]], picked[1]
     subj = re.search(r"Subject:\s*(.*)", body)
     return {
         "category": category,

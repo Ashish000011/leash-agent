@@ -62,6 +62,7 @@ class Inspected:
     known_contact: bool
     sender_flags: list[str]
     kind: str = "email"  # email | voicemail | document | web page (how it arrived)
+    references: list[str] = field(default_factory=list)  # Message-IDs this message replies to
 
     def summary(self) -> dict[str, Any]:
         return {

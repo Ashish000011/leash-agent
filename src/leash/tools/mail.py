@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import email
+import email.parser
 import smtplib
 from email import policy as email_policy
 from email.message import EmailMessage
@@ -24,6 +25,22 @@ class MailTool:
 
     def claim(self, key: str) -> bytes | None:
         return self.store.claim(self.owner, key)
+
+    def peek_message_id(self, key: str) -> str:
+        path = self.store.box(self.owner) / "new" / key
+        try:
+            with open(path, "rb") as f:
+                headers = email.parser.BytesHeaderParser(policy=email_policy.compat32).parse(f)
+            return (headers.get("Message-ID") or "").strip()
+        except OSError:
+            return ""
+
+    def inbound_new(self, is_own) -> tuple[list[str], list[str]]:
+        """New mail split into (from the outside world, sent by Leash itself)."""
+        inbound, own = [], []
+        for key in self.list_new():
+            (own if is_own(self.peek_message_id(key)) else inbound).append(key)
+        return inbound, own
 
     def file(self, key: str, folder: str) -> str:
         return str(self.store.file(self.owner, key, folder))

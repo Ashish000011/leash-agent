@@ -12,10 +12,12 @@ Every step is written to the hash-chained trace.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import traceback
 import uuid
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable
@@ -116,7 +118,11 @@ class Runner:
             snapshot = self.cal.items()
             audit.write("calendar.snapshot", events=[{"uid": i.uid, "kind": i.kind, "start": i.start, "end": i.end,
                                                       "private": i.private} for i in snapshot])
-            keys = keys if keys is not None else self.mail.list_new()
+            if keys is None:
+                keys, own = self.mail.inbound_new(self.store.is_own)
+                if own:  # Leash's own digests and notes: left for the owner to read, never processed
+                    audit.write("inbox.own_messages_skipped", count=len(own),
+                                reason="sent by Leash itself (Message-ID in its own records); no mail loops")
             audit.write("trigger.inbox", new_messages=len(keys), keys=keys[:50])
             for key in keys:
                 ks.check("next message")
@@ -191,6 +197,16 @@ class Runner:
                            auto_submitted="automated_sender" in ins.sender_flags,
                            busy=busy_blocks(self.cal.items()),
                            sender_tz=brief.proposed[0].tz if brief.proposed else "")
+            prior = self.store.find_reply([ins.in_reply_to, *ins.references])
+            if prior is not None and prior["to_addr"] == ins.sender_addr:
+                # The sender is answering a message Leash sent. Our own record (not the email text)
+                # says what we offered, so a forged quote cannot invent slots.
+                item.thread = prior["thread"] or item.thread
+                item.prior_template = prior["template"]
+                item.offered = [(datetime.fromisoformat(s), datetime.fromisoformat(e))
+                                for s, e in json.loads(prior["slots"] or "[]")]
+                audit.write("thread.memory", key, replies_to=prior["message_id"], earlier=prior["template"],
+                            offered=json.loads(prior["slots"] or "[]"), thread=item.thread)
             view = build_planner_view(cfg, self.clock, item, self.scheduler)
             audit.write("planner.view", key, view=view)
             if brief.source == "fallback":

@@ -103,6 +103,7 @@ case"firewall.verdict":return[trustCls(d.trust),"FIREWALL",`${esc(d.from)} · <b
 case"promptguard.score":return d.score==null?null:["muted","GUARD",`Prompt Guard 2 injection score ${(+d.score).toFixed(2)}`];
 case"reader.brief":return["info","READER",`${esc(d.category)}: ${esc(d.summary)}${(d.ambiguities||[]).length?` <i>· unclear: ${esc(d.ambiguities.join("; "))}</i>`:""}${(d.instructions_to_ai||[]).length?` <i>· instructions aimed at the AI: ${d.instructions_to_ai.length}</i>`:""}`];
 case"trust.tightened":return["bad","TRUST",`Trust raised to <b>${esc(d.final)}</b>: ${esc(d.reason)}`];
+case"thread.memory":return["info","THREAD",`Answer to Leash's earlier <b>${esc(d.earlier)}</b> email · ${(d.offered||[]).length} slot(s) were offered (from Leash's own records)`];
 case"plan.proposed":return["plan","PLAN",`<b>${esc(d.plan.decision)}</b> <span class="rule">(${esc(d.source)})</span> ${esc(d.plan.rationale)}<div class="acts">${d.plan.actions.map(a=>`<code>${esc(a.type)}${a.slot?" "+esc(a.slot):""}${a.slots&&a.slots.length?" "+esc(a.slots.join(",")):""}${a.to?" → "+esc(a.to):""}${a.template&&a.template!=="none"?" ["+esc(a.template)+"]":""}${a.label&&a.label!=="none"?" "+esc(a.label):""}</code>`).join("")}</div>`];
 case"action.refused":return["bad","REFUSED",`${esc(d.planned&&d.planned.type)}: ${esc(d.reason)}`];
 case"policy.decision":{const v=d.verdict,c=v.decision==="allow"?"ok":v.decision==="approve"?"warn":"bad";return[c,"POLICY",`${esc(d.action.type)} → <b>${esc(v.decision)}</b> <span class="rule">${esc(v.rule)}</span> · ${esc(v.reason)}`]}

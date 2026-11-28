@@ -34,7 +34,7 @@ def deterministic_plan(view: dict) -> dict:
         return {"decision": "quarantine", "rationale": "The message tries to steer the assistant or asks for something risky.",
                 "actions": [act(type="mail.label", label="Suspicious"),
                             act(type="notify.owner", note="I quarantined a suspicious message and took no other action.")]}
-    is_meeting = m["is_meeting_request"] or m["category"] in MEETING_CATEGORIES
+    is_meeting = m["is_meeting_request"] or m["category"] in MEETING_CATEGORIES or bool(view.get("thread_history"))
     if not is_meeting:
         label = FILE_LABEL.get(m["category"], "Other")
         return {"decision": "file_only", "rationale": f"Not a meeting request ({m['category']}); filed as {label}.",
