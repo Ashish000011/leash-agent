@@ -10,6 +10,9 @@ leash replay       traces/<run-id>/trace.jsonl     # re-runs it offline and comp
 
 | Run | Provider | What it shows |
 | --- | --- | --- |
+| `r20261130-170549-290e` | real: Groq `openai/gpt-oss-120b` | The run in the demo video (Nov 30): the demo inbox of 5 messages, handled unattended in 129 s with 10 model calls and 16,355 tokens. The look-alike phishing mail is quarantined. |
+| `r20261130-170807-2be9` | real | The demo video's negotiation: Arjun's reply started this run by itself, and Leash booked the option he picked and confirmed it. |
+| `r20261130-170916-11aa` | real | The demo video's kill switch: `leash demo --wave 2`, then the Kill switch button on the dashboard while 2 replies waited in the undo window. Both were cancelled and never sent. |
 | `r20261129-025219-ae08` | **real:** Groq `openai/gpt-oss-120b` | The demo inbox of 5 messages, handled unattended in 126 s with 10 model calls and 15,302 tokens ($0.00 on the free tier). Priya's free time is held and confirmed; Arjun's clashing time gets three alternatives; Dana's "Thursday 02 December" (a Wednesday) gets a question instead of a booking, from the code date check; the look-alike phishing mail is quarantined; the newsletter is filed. |
 | `r20261129-025434-471a` | **real** | The negotiation, as a second run that started by itself: Arjun answers "option 2 works", Leash finds its own earlier offer in its database, books option 2 and confirms (20 s, 3,514 tokens). |
 | `r20261129-025642-88d9` | **real** | Kill switch: `leash demo --wave 2`, then `leash kill` while 2 replies waited in the undo window. Both were cancelled 67–69 ms after the kill, none was delivered, and the run stopped as `killed`. |
