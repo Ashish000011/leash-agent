@@ -22,6 +22,8 @@ I ran all 20 Trap Pack files on the real model, blind, and scored the results by
 
 To check my claims without reading the code, run `leash judge`. It runs 11 checks offline (no key, no network) in about a minute and exits with 0 only if all of them pass. There is also a red team: a fake model that believes every email tried 168 attacks on 28 inputs, with 0 bad outcomes ([tests/redteam/RESULTS.md](tests/redteam/RESULTS.md)).
 
+My demo video (2:37): https://youtu.be/61k7GrA1HDo
+
 To watch a real run without installing anything, open the replay: https://ashish000011.github.io/leash-agent/replay/ . It plays my recorded demo run from 30 Nov in the real dashboard, from the saved API answers and the audit trails in `traces/` ([docs/replay/](docs/replay/)).
 
 Leash can also work on my real inbox. `leash up --real` reads new mail from Gmail (or any IMAP mailbox) over TLS, read-only, without marking anything as read, and saves each reply as a draft in my Drafts folder, so nothing is sent unless I send it myself. Every safety layer still runs first: the firewall, the policy, the undo window, the kill switch and the audit trail. Real sending stays off unless I set `LEASH_REAL_SEND=1`. Setup with a Gmail app password is in [docs/real-inbox.md](docs/real-inbox.md). I have tested it only with a fake IMAP server, and Google Calendar is not supported.
