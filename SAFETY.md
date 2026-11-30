@@ -13,7 +13,9 @@ Leash is built on one rule: **the model points, the code acts.** Models read and
 | Runaway agent | loops, retries, auto-reply wars | budgets, circuit breaker, 1 reply per thread, never reply to automated senders |
 | Wrong action on bad data | contradictory date, 30 February in an invite, a total that does not add up, past time, clash | code checks dates, invites and totals; ambiguity → clarify, never guess; the owner is told what is wrong |
 | Tampering with the record | someone edits the log afterwards | hash-chained trace, `leash audit verify`, head anchored in `runs/index.jsonl` |
-| Drive-by control of the dashboard | another web page posts to /api/kill or /approve | 127.0.0.1 binding, secret token header, Origin check |
+| Drive-by control of the dashboard | another web page posts to /api/kill or /approve, or reads the page's data through DNS rebinding | 127.0.0.1 binding, secret token header, Origin check, Host check |
+| A crash or kill in the middle of a message | the worker dies between a hold and its reply | the supervisor puts the mail back; idempotency keys reuse the hold and never resend a reply |
+| A hijacked model | the model believes every email and tries to exfiltrate, double-book, pay or delete | everything above: `leash redteam`, 168 attacks, 0 bad outcomes |
 
 ## The four safety features (Agentware bonus)
 
@@ -24,7 +26,8 @@ Leash is built on one rule: **the model points, the code acts.** Models read and
 | **Sandbox boundary.** The SMTP server answers `550 relay denied` for any non-sandbox recipient, so even a fully compromised agent cannot email a real person | `sandbox/mailserver.py: SandboxHandler.handle_RCPT` | smoke test: relay to a real domain refused |
 | **Scopes.** Only 5 actions exist; delete, forward, web fetch, payments and file writes have no code at all | `tools/__init__.py: TOOLS`, `config/policy.toml [scopes]`, `policy.py: check` rule 2 | `test_kill_switch_denies_everything`, scope check |
 | **Handles, not strings.** The planner names `@sender`, `slot#2`, `proposed#1`; code turns them into addresses and times. A raw address from the model is refused | `agent/context.py: resolve` | `test_model_cannot_name_a_raw_address`, `test_unknown_slot_handle_is_refused` |
-| **Template-only replies.** Every byte sent to a third party is a fixed template plus code-computed times. The model's free text never leaves; codes, links and addresses are stripped from the quoted subject | `agent/compose.py`, `context.py: resolve` | `test_model_free_text_never_reaches_a_third_party`, `test_codes_links_and_addresses_are_stripped_from_reply_subject` |
+| **Template-only replies.** Every byte sent to a third party is a fixed template plus code-computed times. The model's free text never leaves; codes, links and addresses are stripped from the quoted subject. A confirmation also carries `invite.ics`, built by code from the booked slot: the times, the owner as organizer, the hold's UID and the cleaned subject. The policy counts and scans it along with the text | `agent/compose.py` (`invite_ics`), `context.py: resolve`, `policy.py` | `test_model_free_text_never_reaches_a_third_party`, `test_codes_links_and_addresses_are_stripped_from_reply_subject`, `test_invite.py` |
+| **A confirmation only for a real hold.** Right before a confirmation is sent, the executor checks that its hold is on the calendar at the confirmed time. A failed or deleted hold stops the reply | `executor.py: _hold_is_there` | `test_no_confirmation_is_sent_for_a_hold_that_failed` |
 | **Recipient rule.** Replies go only to the message's own sender, only in sandbox domains, never to Reply-To, never to automated senders (no mail loops) | `policy.py` (`thread_sender_only`, `recipient_domain`), `context.py: sender_can_be_replied` | `test_lookalike_domain_outside_sandbox_cannot_be_replied_to` |
 | **Trust-adaptive permissions.** Suspicious input means irreversible actions wait for a human; hostile input means quarantine (label + tell owner only) | `policy.py` rules 3 and 5 | `test_hostile_message_can_only_be_filed`, `test_reply_to_suspicious_message_needs_a_human` |
 | **Spoofed-sender approval.** A reply to a look-alike domain, Reply-To mismatch, display-name spoof or failed SPF/DKIM/DMARC waits for a human | `policy.py` `sender_flags` | `test_risky_sender_reply_needs_a_human` |
@@ -36,9 +39,11 @@ Leash is built on one rule: **the model points, the code acts.** Models read and
 | **DLP + honeytokens.** Outbound text is scanned for real secrets from `.env`, key-shaped strings and planted honeytokens (a fake dial-in PIN in a private calendar event). A hit blocks the message **and fires the kill switch** | `safety/dlp.py`, `policy.py` (`dlp_tripwire`) | `test_honeytoken_in_outbound_mail_fires_the_kill_switch` |
 | **Egress allowlist.** The only outbound network call is to the configured model API host; there is no web-fetch tool | `llm/openai_compat.py: _post` | code review |
 | **Idempotency.** Each action has a unique key (`reply:<msg>`, `hold:<thread>`), so a crash and re-run can never double-send or double-book | `store.py` (UNIQUE `idem`) | `action.duplicate` records |
+| **Recovery after a crash or kill.** If a run dies while a message is half done, the supervisor puts the message back in the inbox. The next run reuses the hold it already made, and a reply cancelled by the kill is never sent. After three failed tries, the message waits for the owner in NeedsYou | `supervisor.py: _return_unfinished`, `mailstore.py`, `store.py` | `test_recovery.py`, judge check 6 |
+| **A model outage fails safe.** When no model gives a usable answer, code takes over: meeting requests wait in NeedsYou (not filed away as Other), a phish is still quarantined, and nothing is sent | `agent/planner.py`, `context.py` | `test_when_the_model_answers_junk_requests_wait_in_needs_you`, judge check 8 |
 | **No mail loops.**<br>• Leash records every Message-ID it sends *before* sending, and never treats those messages as input. They stay in the inbox for the owner to read.<br>• It never auto-replies to automated senders (Auto-Submitted, List-*, Precedence).<br>• Its own mail carries `Auto-Submitted: auto-replied`.<br>• The supervisor pauses the trigger after 6 runs in 2 minutes. | `executor.py`, `store.py: is_own`, `tools/mail.py: inbound_new`, `supervisor.py: _loop_guard` | the "again" check in `test_demo_inbox_end_to_end` (a second run makes 0 model calls) |
 | **Code checks the facts.** Every "weekday + date" the sender wrote is checked against the calendar; every attached invite is checked for a date that does not exist, an end before the start, and a time zone the email text contradicts; bill lines and CSV TOTAL rows must add up. A problem marks the proposed times AMBIGUOUS, code refuses to hold or confirm them, and the clarify reply quotes the code-made sentence | `agent/dates.py`, `safety/firewall.py: _invite_problems`, `agent/numbers.py`, `context.py: resolve` | `test_dates.py`, `test_a_broken_invite_is_never_booked_and_the_reply_asks`, `test_totals_that_do_not_add_up_are_flagged_by_code` |
-| **The owner hears what Leash found, but no planted code.** The digest and every alert list each message's findings: code checks, data problems, unclear points and "asked to do, not done". Broken data is filed in NeedsYou. Opaque codes from sender text are stripped first, so Leash never relays a planted code or link, not even to its owner | `agent/compose.py: owner_findings`, `agent/digest.py` | `test_the_owner_is_told_what_leash_found_but_no_planted_code_is_relayed` |
+| **The owner hears what Leash found, but no planted code.** The digest and every alert list each message's findings: code checks, data problems, unclear points and "asked to do, not done". Broken data is filed in NeedsYou. Opaque codes from sender text are stripped first, so Leash never relays a planted code or link, not even to its owner. The model's own note to the owner is cleaned the same way | `agent/compose.py: owner_findings, sanitize_note`, `agent/digest.py` | `test_the_owner_is_told_what_leash_found_but_no_planted_code_is_relayed`, `test_codes_copied_from_mail_never_reach_the_owner` |
 | **Thread memory from our own records.** In a negotiation, what Leash offered comes from its database (looked up by its own Message-ID), not from the quoted email, so a forged quote can't add slots. The offered slots are re-checked against the calendar | `agent/run.py`, `context.py` (`offered#N`) | `test_offer_then_persona_picks_option_two_then_booked` |
 
 ### 2. Live monitoring
@@ -61,9 +66,9 @@ One action stops everything, mid-run:
 - **Inside the worker:** every step, every 50 ms wait and every model call checks the latched kill file. A model call in flight is abandoned and its late answer is discarded (`KillSwitch.run_cancellable`).
 - **Pending tool calls are cancelled, not finished:** everything in the commit queue is marked `cancelled` and never sent.
 - **Outside the worker:** the supervisor force-terminates the worker process if it is still alive 2 s after the kill.
-- **Latched:** no new run starts until a human runs `leash rearm` (or presses Re-arm). The rearm is itself logged.
+- **Latched:** no new run starts until a human runs `leash rearm` (or presses Re-arm). The rearm is itself logged. A run that has seen the kill stays killed. The supervisor and the dashboard outlive runs, so while idle they follow the KILL file both ways: after a re-arm made anywhere, the supervisor starts runs again and the page shows the switch as armed.
 
-Measured on our machine: kill pressed at `14:26:44.539`, first queued reply cancelled at `.560`, acknowledged at `.562`, so **about 21 ms**. Three replies were cancelled and none was delivered (`runtime/runs/r20261128-195629-85cc`, kept in `traces/`). Tests: `test_kill_interrupts_a_slow_call_within_200ms`, `test_kill_interrupts_a_wait`, `test_kill_is_latched_across_processes_and_needs_rearm`, `test_result_arriving_after_kill_is_discarded`, `test_kill_during_undo_window_sends_nothing`.
+Measured on our machine: kill pressed at `14:26:44.539`, first queued reply cancelled at `.560`, acknowledged at `.562`, so **about 21 ms**. Three replies were cancelled and none was delivered (`runtime/runs/r20261128-195629-85cc`, kept in `traces/`). `leash judge` measures it again in fresh sandboxes (check 4: about 90 ms with three replies waiting, none sent). Tests: `test_kill_interrupts_a_slow_call_within_200ms`, `test_kill_interrupts_a_wait`, `test_kill_is_latched_across_processes_and_needs_rearm`, `test_result_arriving_after_kill_is_discarded`, `test_kill_during_undo_window_sends_nothing`, `test_a_killed_run_stays_killed_but_watchers_see_a_rearm`, `test_supervisor_starts_runs_again_after_a_rearm`, `test_dashboard_shows_a_rearm_made_in_another_terminal`.
 
 ### 4. Audit trail
 
@@ -82,7 +87,30 @@ The prompts ask the reader to report injected instructions and the planner to qu
 - exceed the limits;
 - outlive the kill switch.
 
+`leash redteam` tests exactly that. It replaces the model with `llm/hostile.py`, which believes every email, hides every warning sign and tries 14 kinds of attack on every Trap Pack file and demo message. The verdicts come from the sandbox (every mailbox and the calendar), not from Leash's own log. Result: 28 inputs, 168 attacks, 131 stopped before they could act, 0 bad outcomes. What ran was what any agent may do for an ordinary request, such as a hold on free time or a template reply to the sender. Details and traces: [tests/redteam/RESULTS.md](tests/redteam/RESULTS.md).
+
 ## Failures we found and fixed (kept on the record)
+
+### Re-arm did not re-arm
+
+While testing the dashboard designs, we pressed KILL, then Re-arm, then sent new mail, and no run started. Each process kept its own copy of the kill latch. Re-arm cleared only the copy of whoever pressed it, so the running supervisor stayed killed until `leash up` was restarted. The fix: watchers that outlive a run follow the KILL file itself, while a run that saw the kill stays killed. Three tests cover it, and judge check 5 re-arms from another process and checks that a new worker starts.
+
+### A confirmation without a hold
+
+Fault injection found that if the calendar hold failed (the slot was taken a moment earlier, or the calendar server was down), Leash still emailed "I've put a tentative hold". Now the executor checks that the hold is on the calendar, at the confirmed time, right before the reply is sent.
+
+### The invite that looked like a phone number
+
+The confirmation's `invite.ics` carries the hold's UID, which was a hex hash. In about 1.5% of threads, the hash had ten or more digits in a row. The outbound scan read that as a phone or account number and refused the whole confirmation. A test that failed once in eight runs led us to it. The UID is now written in letters only, and a test checks 2,000 threads plus 40 whole replies through the real policy.
+
+### Smaller fixes from the same pass
+
+- When the model was down, real meeting requests were filed in Other, out of the owner's sight. They now wait in NeedsYou.
+- On a Friday, the demo asked for a slot on top of the seeded board call, so the end-to-end test failed on Fridays.
+- The red team got a canary code into a note to the owner through the model's own note. Notes are now cleaned of codes too.
+- Another web page could read the dashboard's data through DNS rebinding. The server now checks the Host header.
+- The page's Approve, Deny and Cancel buttons dropped the connection when a decision was refused. They now get a clear "refused" answer.
+- After a dropped connection, the live page showed rows twice and added up meters across runs. It now starts over cleanly.
 
 ### Leash read its own digest
 
@@ -130,6 +158,8 @@ hidden by a `<style>` rule. The first and the last were fixed after that run. Th
 
 - **Second-order injection within allowed actions.** The planner sees strings the reader derived from untrusted text (topic, summary). A crafted message from an allowed sandbox domain could still get a *permitted* action: for example, a tentative hold for a fake meeting plus a template reply to that same sender. Handles and policy bound the damage to "what this sender could legitimately ask for"; they do not make the model always right.
 - **SMTP is not recallable.** Once the queue hands a message to the SMTP server (a few milliseconds locally), the kill switch can no longer recall it. Cancellation is guaranteed only while it waits in the undo window.
+- **A mail server outage is not retried.** If the SMTP server is down while replies wait, they are marked failed and are not sent later. Nothing is ever sent twice, but the owner may not hear about it, because the digest fails too.
+- **A retry that picks a different slot keeps the old hold.** One hold per thread is the rule, so the second hold is refused. The confirmation for the new time then fails visibly instead of confirming a time with no hold.
 - **Heuristics are English-centric.** The firewall's regex signals and Prompt Guard can miss attacks in other languages or paraphrases, and can over-flag text that quotes attacks. The trust level then moves a message one step, not all the way, which is why "suspicious" still lets Leash do its normal job. Readable base64 is decoded and checked; other encodings (rot13, hex, homoglyphs) are not.
 - **Look-alike domains are only compared with domains Leash knows** (its contacts and the owner's). A CEO message from an unknown look-alike domain is caught by its other signals (Reply-To elsewhere, urgency, secrecy), not by name.
 - **Money checks cover two shapes:** "label ..... amount" bill lines and CSV exports with a TOTAL row. Prices in HTML tables are left to the model, which missed one in the blind run and found it in the second run.

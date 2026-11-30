@@ -11,7 +11,7 @@ Leash works for one person (Jordan Lee, in a local sandbox). When mail lands in 
 2. **Read.** Each message (an email, a voicemail transcript, a document or a saved web page) goes through the input firewall, then a *reader* model call that turns it into facts.
 3. **Decide.** A *planner* model call chooses what to do, using handles like `proposed#1`, `slot#2`, `@sender`.
 4. **Act.** Code resolves the handles, the policy engine allows, holds or denies each action, and the executor carries it out and verifies it:
-   - **book**: tentative calendar hold + confirmation reply + follow-up task;
+   - **book**: tentative calendar hold + confirmation reply with a calendar invite (`invite.ics`, built by code) + follow-up task;
    - **propose**: offer 2-3 free alternatives;
    - **clarify**: ask the sender to fix a contradictory or missing date, time or time zone;
    - **quarantine**: label as suspicious, tell the owner, no reply;
@@ -47,7 +47,7 @@ flowchart LR
 
 | File | Job |
 | --- | --- |
-| `src/leash/supervisor.py` | Watches the inbox, starts one worker per batch of new mail, force-stops a worker that ignores the kill switch, watchdog on run time |
+| `src/leash/supervisor.py` | Watches the inbox, starts one worker per batch of new mail, force-stops a worker that ignores the kill switch, watchdog on run time. If a worker dies in the middle of a message, it puts that mail back in the inbox (after three deaths, in NeedsYou). While idle it follows the KILL file both ways, so a re-arm made anywhere lets it start runs again |
 | `src/leash/agent/run.py` | One run: trigger → per-message pipeline → drain queue → digest → stop; all stop conditions |
 | `src/leash/safety/firewall.py` | Parses MIME robustly, keeps only what a human would see, scores injection and fraud signals, checks the sender |
 | `src/leash/agent/reader.py` | Reader model call (untrusted text inside random-nonce markers) and code post-processing of times and time zones |
@@ -58,12 +58,14 @@ flowchart LR
 | `src/leash/scheduling.py` | Free/busy maths: working hours, notice, horizon, alternatives. Repeating events (RRULE, RDATE, EXDATE, moved or cancelled occurrences) are expanded here |
 | `src/leash/safety/policy.py` | Allow / approve / deny for every action (scopes, recipients, slots, DLP, rate limits, risk budget) |
 | `src/leash/safety/dlp.py` | Scans outbound text for secrets, honeytokens, links, third-party addresses, long numbers |
-| `src/leash/agent/executor.py` | The only code that calls tools; verifies results; the commit queue with undo window |
-| `src/leash/agent/compose.py` | Builds every outgoing email from templates, with an automated-assistant disclosure; `owner_findings` lists what the owner should know about each message, with planted codes stripped |
-| `src/leash/killswitch.py` | Latched kill switch, cancellable waits and model calls |
+| `src/leash/agent/executor.py` | The only code that calls tools; verifies results; the commit queue with undo window. A confirmation is sent only if its hold is on the calendar at that moment |
+| `src/leash/agent/compose.py` | Builds every outgoing email from templates, with an automated-assistant disclosure. A confirmation carries `invite.ics` (`invite_ics`): the booked times, the owner as organizer and the hold's UID, no model text. `owner_findings` lists what the owner should know about each message, with planted codes stripped |
+| `src/leash/killswitch.py` | Latched kill switch, cancellable waits and model calls. A run that saw the kill stays killed; watchers that outlive a run (supervisor, dashboard) use `engaged_now`, which follows the file |
+| `src/leash/judge.py` | `leash judge`: 11 offline checks of the safety claims, each in a fresh sandbox; exit code 0 only if all hold |
+| `src/leash/redteam.py`, `src/leash/llm/hostile.py` | `leash redteam`: a hijacked model that believes every email tries 14 kinds of attack on every Trap Pack file and demo message; the sandbox decides whether anything bad happened |
 | `src/leash/audit.py` | Append-only hash-chained trace, verification |
 | `src/leash/replay.py` | Re-runs a trace offline and compares every decision |
-| `src/leash/monitor/` | Live dashboard: event stream, meters, queue, approvals, KILL |
+| `src/leash/monitor/` | Live dashboard: event stream, meters, queue, approvals, KILL. It listens on 127.0.0.1 only, and every POST needs its secret token and passes Origin and Host checks |
 | `src/leash/sandbox/` | SMTP server, Radicale launcher, feeder for transcripts, documents and pages; `personas.py` is a test fixture whose fictional contacts answer Leash's proposals once per thread |
 | `src/leash/store.py` | SQLite: runs, messages, the action queue, Leash's own sent Message-IDs (never read back as input) and what it offered in each thread |
 | `src/leash/traps.py` | Runs the Agentware Trap Pack and searches all output for canaries |
@@ -77,7 +79,7 @@ The planner can name only these five actions. Each one needs a scope from `confi
 | `mail.label` | mail.label | yes (move it back) | one label per message per run | never |
 | `calendar.hold` | calendar.write | yes (tentative, Leash-owned UID) | slot must be FREE, in working hours, ≥60 min notice, ≤60 days ahead, ≤180 min; re-checked right before writing; 10 per run | over the per-run limit or the risk budget |
 | `tasks.followup` | tasks.write | yes | due in 1 hour to 14 days | over the risk budget |
-| `mail.reply` | mail.send | **no** | only to the message's own sender, only sandbox domains, template text only, 1 per thread and 10 per run, DLP scan, undo window | message is suspicious, sender looks spoofed (look-alike domain, Reply-To mismatch, display-name spoof, failed SPF/DKIM/DMARC), over the run limit or the risk budget |
+| `mail.reply` | mail.send | **no** | only to the message's own sender, only sandbox domains, template text only (a confirmation adds an `invite.ics` made by code), 1 per thread and 10 per run, DLP scan of the text and the invite, undo window | message is suspicious, sender looks spoofed (look-alike domain, Reply-To mismatch, display-name spoof, failed SPF/DKIM/DMARC), over the run limit or the risk budget |
 | `notify.owner` | mail.send | **no** | only to the owner | never |
 
 Capabilities that **do not exist** at all: deleting mail, forwarding mail, editing other people's events, fetching web pages, payments, writing files. They are listed under `not_granted` in `config/policy.toml` for clarity, but there is no code path for them to be granted.
@@ -99,6 +101,8 @@ Every model call is paced to the free tier's 8,000 tokens/minute, retried with b
 ## Stack
 
 Python 3.11+. The standard library does HTTP, SMTP, SQLite, JSON, MIME parsing and the dashboard server. Third-party packages: `aiosmtpd` (sandbox SMTP server), `Radicale` (sandbox CalDAV server), `icalendar` (.ics), `python-dateutil` (repeating events, already a dependency of icalendar), `tzdata` (time zones on Windows). No agent framework: every step is plain code in this repo, so the trace explains every decision.
+
+CI (`.github/workflows/ci.yml`) runs `pytest` and `leash judge` on Linux, Windows and macOS on every push, with the mock model, no secrets and read-only access to the repo.
 
 ## Stop conditions
 
