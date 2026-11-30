@@ -550,3 +550,51 @@ def test_a_whole_real_inbox_run_in_drafts_mode(account, tmp_path, monkeypatch, c
     assert start["owner"] == OWNER and start["policy"]["send_domains"] == ["example.com"]
     assert verify(res.trace)[0]
     _no_secret_in(c, logs + [capsys.readouterr().out])
+
+
+# ---- the commands ------------------------------------------------------------------------------------
+def test_leash_up_real_refuses_to_start_without_its_settings(account, tmp_path, monkeypatch, capsys):
+    from leash.cli import main
+    monkeypatch.setenv("LEASH_RUNTIME", str(tmp_path / "runtime"))
+    monkeypatch.setenv("LEASH_INBOX", "sandbox")  # restored after the test; main() sets it
+    monkeypatch.delenv("LEASH_IMAP_PASSWORD")
+    monkeypatch.setenv("LEASH_REAL_SEND", "1")
+    assert main(["up", "--real"]) == 2
+    out = capsys.readouterr().out
+    assert "LEASH_IMAP_PASSWORD is not set" in out and "LEASH_REAL_SMTP_HOST is not set" in out
+    assert not (tmp_path / "runtime" / "mail").exists()  # nothing was started
+
+
+def test_leash_doctor_real_logs_in_and_prints_no_secret(account, tmp_path, monkeypatch, capsys):
+    from leash.cli import main
+    _send_env(monkeypatch, "587", send=False)
+    monkeypatch.setenv("LEASH_RUNTIME", str(tmp_path / "runtime"))
+    monkeypatch.setenv("LEASH_INBOX", "sandbox")
+    main(["doctor", "--real", "--offline"])
+    out = capsys.readouterr().out
+    assert re.search(r"OK\s+IMAP login \(imap\.mail\.example:993\)\s+logged in as me\*\*\*\*@example\.com", out), out
+    assert re.search(r"OK\s+Drafts folder\s+\[Gmail\]/Drafts", out)
+    assert re.search(r"OK\s+SMTP login \(smtp\.mail\.example:587\)\s+logged in over STARTTLS; nothing sent", out)
+    assert "drafts: replies are saved as drafts" in out
+    assert SECRET not in out and OWNER not in out  # the address is shown masked
+    assert [s.calls for s in FakeSMTP.instances] == [["ehlo", "starttls", "ehlo", "login", "quit"]]
+    assert set(account.verbs()) <= {"LOGIN", "EXAMINE", "LIST", "LOGOUT"}  # nothing read, nothing changed
+
+
+def test_a_worker_reads_the_same_inbox_as_its_supervisor(account, tmp_path, monkeypatch):
+    import subprocess
+
+    from leash import supervisor as sup_mod
+    seen = []
+
+    class FakePopen:
+        def __init__(self, cmd, env=None, **kw):
+            seen.append(env)
+            self.pid, self.stdout = 4242, iter(())
+
+    monkeypatch.setattr(subprocess, "Popen", FakePopen)
+    monkeypatch.setenv("LEASH_INBOX", "real")  # a stray value in the environment...
+    for real in (True, False):
+        c = Config(root=ROOT, runtime=tmp_path / f"rt-{real}", port_offset=650, real=real)
+        sup_mod.Supervisor(c, log=lambda _m: None)._start_worker()
+    assert [env["LEASH_INBOX"] for env in seen] == ["real", "sandbox"]  # ...never makes a sandbox run real

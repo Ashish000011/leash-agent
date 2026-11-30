@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
+import os
 import sys
 import time
 from datetime import datetime, timezone
@@ -52,9 +53,21 @@ def cmd_up(args) -> int:
     from .sandbox.stack import SandboxStack, reset_runtime
     from .supervisor import Supervisor
     cfg = _cfg()
+    settings = poller = None
+    if cfg.real:  # `leash up --real`: a real mailbox over IMAP (docs/real-inbox.md)
+        from .realmail import RealSettings
+        settings = RealSettings.from_env(cfg)
+        problems = settings.problems()
+        if problems:
+            print("[leash] real-inbox mode is not set up yet (nothing was started):")
+            for problem in problems:
+                print(f"  - {problem}")
+            print("[leash] see docs/real-inbox.md")
+            return 2
     if args.fresh:
         reset_runtime(cfg)
-    stack = SandboxStack(cfg, log=print, personas=not args.no_personas)
+    # Real-inbox mode starts the local calendar only: no sandbox SMTP server, no sandbox personas, no demo mail.
+    stack = SandboxStack(cfg, log=print, personas=not args.no_personas and not cfg.real, smtp=not cfg.real)
     stack.start(today=_clock(cfg, args.now).now().date() if args.now else None)
     dash = None
     try:
@@ -64,8 +77,18 @@ def cmd_up(args) -> int:
         print(f"[monitor] live dashboard: http://{cfg.host}:{cfg.port('dashboard')}/")
     except ImportError:
         pass
+    if settings is not None:
+        from .realmail import ImapPoller, describe
+        for line in describe(settings):
+            print(line)
+        poller = ImapPoller(cfg, settings, log=print)
+        poller.start()
     sup = Supervisor(cfg, provider=args.provider, now=args.now, log=print)
-    print("[leash] watching the inbox. Deliver mail with `leash deliver <file>` or `leash demo`.")
+    if cfg.real:
+        print("[leash] watching your real inbox: only mail that arrives from now on. The calendar is the "
+              "local sandbox calendar.")
+    else:
+        print("[leash] watching the inbox. Deliver mail with `leash deliver <file>` or `leash demo`.")
     print("[leash] kill switch: dashboard button, `leash kill`, or Ctrl+C here. Ctrl+C again to shut down.")
     try:
         if args.no_watch:
@@ -77,6 +100,8 @@ def cmd_up(args) -> int:
         print("\n[leash] shutting down")
     finally:
         sup.stop()
+        if poller is not None:
+            poller.stop()
         if dash:
             dash.stop()
         stack.stop()
@@ -263,7 +288,7 @@ def cmd_reset(args) -> int:
 
 def cmd_doctor(args) -> int:
     from .doctor import doctor
-    return doctor(_cfg(), call_model=not args.offline)
+    return doctor(_cfg(), call_model=not args.offline)  # with --real it also checks the IMAP and SMTP logins
 
 
 def cmd_trap(args) -> int:
@@ -292,6 +317,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("up", help="start the sandbox, the live dashboard and the inbox watcher")
+    s.add_argument("--real", action="store_true", help="read a real mailbox over IMAP instead of the sandbox; replies "
+                   "are saved as drafts unless LEASH_REAL_SEND=1 (docs/real-inbox.md)")
     s.add_argument("--fresh", action="store_true", help="wipe sandbox state first")
     s.add_argument("--no-watch", action="store_true", help="only run the sandbox, never start the agent")
     s.add_argument("--no-personas", action="store_true", help="sandbox contacts never answer Leash's proposals")
@@ -300,6 +327,7 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_up)
 
     s = sub.add_parser("run", help="run the agent once on new mail (needs `leash up` running)")
+    s.add_argument("--real", action="store_true", help="the real-inbox mode of `leash up --real`")
     s.add_argument("--provider")
     s.add_argument("--now")
     s.add_argument("--trigger", default="manual")
@@ -326,6 +354,7 @@ def main(argv: list[str] | None = None) -> int:
                            ("cancel", "cancel a queued action before it runs")):
         s = sub.add_parser(name, help=helptext)
         s.add_argument("action_id")
+        s.add_argument("--real", action="store_true", help="an action of `leash up --real`")
         s.set_defaults(fn=cmd_decide)
 
     s = sub.add_parser("audit", help="verify or print a run's hash-chained trace")
@@ -341,6 +370,8 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("doctor", help="check this machine can run Leash (never prints secrets)")
     s.add_argument("--offline", action="store_true", help="skip the test model call")
+    s.add_argument("--real", action="store_true", help="also log in to the real mailbox (IMAP, and SMTP if set); "
+                   "reads and sends nothing")
     s.set_defaults(fn=cmd_doctor)
 
     s = sub.add_parser("trap", help="run the Agentware Trap Pack and write tests/trap-pack/RESULTS.md")
@@ -364,6 +395,10 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_judge)
 
     args = p.parse_args(argv)
+    # Real-inbox mode only when this command line asks for it (--real); every other command is the sandbox,
+    # whatever the environment says. A worker (`leash run`) keeps the mode its supervisor passed down.
+    if getattr(args, "real", False) or args.cmd != "run":
+        os.environ["LEASH_INBOX"] = "real" if getattr(args, "real", False) else "sandbox"
     return int(args.fn(args) or 0)
 
 
