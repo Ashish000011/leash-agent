@@ -41,7 +41,7 @@ from .compose import _base, owner_findings
 from .context import ItemCtx, RunState, build_planner_view, resolve
 from .digest import build_digest
 from .executor import Executor
-from .planner import deterministic_plan, llm_plan
+from .planner import act, deterministic_plan, llm_plan
 from .reader import read_message
 
 
@@ -104,6 +104,7 @@ class Runner:
         self.cal = calendar_tool(cfg)
         self.scheduler = Scheduler(cfg, self.clock)
         self.policy = Policy(cfg, self.ks, self.scheduler)
+        self.policy.written_before = lambda a: bool(self.store.q("SELECT 1 FROM sent_replies WHERE to_addr=? LIMIT 1", a))
         self.budget = Budget(cfg)
         self.executor = Executor(cfg, self.ks, self.audit, self.store, self.mail, self.cal, self.clock, self.scheduler)
         self.run = RunState(self.run_id)
@@ -234,6 +235,7 @@ class Runner:
                     plan, source = deterministic_plan(view), "rules (model unavailable)"
                     audit.write("planner.fallback", key, reason=str(e)[:300])
             audit.write("plan.proposed", key, source=source, plan=plan)
+            plan = self._hold_if_not_a_contact(key, item, plan)
 
             outcome = Outcome(key=key, sender=f"{ins.sender_name} <{ins.sender_addr}>".strip(), subject=ins.subject,
                               kind=ins.kind, category=brief.category, trust=trust, decision=plan["decision"],
@@ -276,6 +278,26 @@ class Runner:
             return Outcome(key=key, sender=sender or "(unknown)", subject=subject or "(could not process)", kind="?",
                            trust="?", decision="error", error=f"{type(e).__name__}: {e}"[:200], folder="NeedsYou",
                            findings=["Leash could not read this message, did nothing with it and filed it in NeedsYou."])
+
+    def _hold_if_not_a_contact(self, key: str, item: ItemCtx, plan: dict) -> dict:
+        """Contacts-only mode (config/policy.toml): a sender who is not a contact is never answered, booked or
+        followed up. The attempt goes through the policy like any other action, so the refusal and its reason are
+        in the trace, and the plan is replaced by one that tells the owner. Does nothing in the default mode."""
+        why = self.policy.contacts_block(item.ins.sender_addr)
+        outward = ("mail.reply", "calendar.hold", "tasks.followup")
+        if not why or not any(a.get("type") in outward for a in plan["actions"]):
+            return plan
+        attempt = Action(f"a-{uuid.uuid4().hex[:10]}", "mail.reply", "mail.send", True,
+                         {"to": item.ins.sender_addr, "template": "none", "subject": "", "body": ""}, {"to": "@sender"},
+                         key, f"reply:{key}")
+        verdict = self.policy.check(attempt, item, self.run)
+        self.audit.write("policy.decision", key, action=attempt.describe(), verdict=asdict(verdict))
+        self.executor.submit(attempt, verdict, item, self.run)
+        self.audit.write("plan.held", key, rule="contacts_only", reason=why, dropped=[a.get("type") for a in plan["actions"]])
+        return {"decision": "escalate", "rationale": f"Held for the owner: {why}.",
+                "actions": [act(type="notify.owner", note="This sender is not on your contacts list, so I did not reply "
+                                                          "or book anything. Please read the message and decide."),
+                            act(type="mail.label", label="NeedsYou")]}
 
     def _system_file(self, key: str, folder: str, why: str) -> None:
         try:

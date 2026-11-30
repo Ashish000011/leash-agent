@@ -32,6 +32,19 @@ tokens_per_minute = 200000
 price_in_per_m = 0.30
 price_out_per_m = 2.50
 
+# A model on this computer, through any OpenAI-compatible server (Ollama, LM Studio, vLLM). No key, no cost.
+# Choose it with LEASH_PROVIDER=local (or "ollama"). "auto" never picks it.
+# Environment overrides: LEASH_LOCAL_BASE_URL, LEASH_LOCAL_MODEL (and LEASH_LOCAL_API_KEY if your server wants one).
+[llm.local]
+base_url = "http://localhost:11434/v1"
+models = ["qwen2.5:7b"]
+# These servers do not all accept a JSON schema, so ask for plain JSON and put the schema in the prompt.
+# "json_object" or "none". Leash checks every answer against the schema either way.
+response_format = "json_object"
+tokens_per_minute = 0
+price_in_per_m = 0
+price_out_per_m = 0
+
 [firewall]
 use_prompt_guard = true
 max_text_chars = 12000

@@ -55,7 +55,7 @@ class TokenPacer:
             while dq and now - dq[0][0] > 60:
                 dq.popleft()
             used = sum(t for _, t in dq)
-            if not dq or used + estimate <= self.tpm * 0.9:
+            if self.tpm <= 0 or not dq or used + estimate <= self.tpm * 0.9:  # tpm 0 = no limit (a local model)
                 return
             wait = max(0.5, 60 - (now - dq[0][0]) + 0.2)
             if on_wait:
@@ -69,7 +69,8 @@ class TokenPacer:
 class OpenAICompatLLM:
     def __init__(self, *, provider: str, base_url: str, api_key: str, models: list[str], strict_models: set[str],
                  tpm: int, timeout: float, max_retries: int, reasoning_effort: str | None, price_in: float,
-                 price_out: float, ks: KillSwitch, audit: AuditLog, meter: Meter, prompt_guard_model: str | None = None):
+                 price_out: float, ks: KillSwitch, audit: AuditLog, meter: Meter, prompt_guard_model: str | None = None,
+                 response_format: str = "json_schema"):
         self.provider = provider
         self.base_url = base_url.rstrip("/")
         self.host = urlparse(self.base_url).hostname or ""
@@ -84,6 +85,9 @@ class OpenAICompatLLM:
         self.ks, self.audit, self.meter = ks, audit, meter
         self.prompt_guard_model = prompt_guard_model
         self._no_extras: set[str] = set()
+        # "json_schema" (Groq, Gemini), "json_object" (Ollama, LM Studio, vLLM) or "none". Whatever the mode,
+        # the answer is still checked against the schema by parse_json below; a bad one fails closed.
+        self.response_format = response_format
 
     # ---- HTTP (the only outbound network call the agent makes) ----------------
     def _post(self, body: dict) -> tuple[int, dict, bytes]:
@@ -100,6 +104,14 @@ class OpenAICompatLLM:
 
     def _body(self, model: str, messages: list[dict], schema: dict | None, schema_name: str, max_tokens: int) -> dict:
         body: dict[str, Any] = {"model": model, "messages": messages, "temperature": 0, "max_completion_tokens": max_tokens}
+        if self.response_format != "json_schema":
+            body = {"model": model, "messages": messages, "temperature": 0, "max_tokens": max_tokens}
+            if schema is not None:
+                # These servers may not take a schema, so the model is shown it in the prompt instead.
+                body["messages"] = _with_schema_prompt(messages, schema)
+                if self.response_format == "json_object":
+                    body["response_format"] = {"type": "json_object"}
+            return body
         if schema is not None:
             body["response_format"] = {"type": "json_schema", "json_schema": {
                 "name": schema_name, "strict": model in self.strict_models, "schema": schema}}
@@ -231,6 +243,17 @@ class OpenAICompatLLM:
                 return None
             best = max(best, score)
         return best
+
+
+def _with_schema_prompt(messages: list[dict], schema: dict) -> list[dict]:
+    note = ("Reply with one JSON object only, no other text, that matches this JSON schema:\n"
+            + json.dumps(schema, ensure_ascii=False))
+    out = [dict(m) for m in messages]
+    if out and out[0].get("role") == "system":
+        out[0]["content"] = f"{out[0]['content']}\n\n{note}"
+    else:
+        out.insert(0, {"role": "system", "content": note})
+    return out
 
 
 def _retry_after(headers: dict) -> float:

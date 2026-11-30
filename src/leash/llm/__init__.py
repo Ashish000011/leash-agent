@@ -22,7 +22,15 @@ def resolve_provider(cfg: Config, provider: str | None = None) -> str:
         if os.environ.get(cfg.agt("llm.gemini.key_env", "GEMINI_API_KEY")):
             return "gemini"
         return "mock"
-    return p
+    return "local" if p == "ollama" else p  # "ollama" is another name for the local provider
+
+
+def local_settings(cfg: Config) -> dict:
+    """The [llm.local] section with LEASH_LOCAL_BASE_URL and LEASH_LOCAL_MODEL applied on top."""
+    sec = dict(cfg.agt("llm.local", {}) or {})
+    sec["base_url"] = os.environ.get("LEASH_LOCAL_BASE_URL") or sec.get("base_url") or "http://localhost:11434/v1"
+    sec["models"] = [os.environ.get("LEASH_LOCAL_MODEL") or (sec.get("models") or ["qwen2.5:7b"])[0]]
+    return sec
 
 
 def make_llm(cfg: Config, ks: KillSwitch, audit: AuditLog, meter: Meter, clock: Clock,
@@ -35,10 +43,13 @@ def make_llm(cfg: Config, ks: KillSwitch, audit: AuditLog, meter: Meter, clock: 
     if p == "hostile":  # red team only: a model that obeys every injection (see llm/hostile.py)
         from .hostile import HostileLLM
         return HostileLLM(audit, meter, clock, cfg)
-    sec = cfg.agt(f"llm.{p}")
+    sec = local_settings(cfg) if p == "local" else cfg.agt(f"llm.{p}")
     if not sec:
-        raise SystemExit(f"Unknown LLM provider {p!r}. Use groq, gemini or mock.")
-    key = os.environ.get(sec["key_env"], "")
+        raise SystemExit(f"Unknown LLM provider {p!r}. Use groq, gemini, local (or ollama) or mock.")
+    if p == "local":  # no key needed; a local server ignores it, so a placeholder is sent
+        key = os.environ.get("LEASH_LOCAL_API_KEY") or "not-needed"
+    else:
+        key = os.environ.get(sec["key_env"], "")
     if not key:
         raise SystemExit(f"{sec['key_env']} is not set. Put it in .env (see .env.example) or use LEASH_PROVIDER=mock.")
     return OpenAICompatLLM(
@@ -48,4 +59,5 @@ def make_llm(cfg: Config, ks: KillSwitch, audit: AuditLog, meter: Meter, clock: 
         reasoning_effort=sec.get("reasoning_effort"), price_in=float(sec.get("price_in_per_m", 0)),
         price_out=float(sec.get("price_out_per_m", 0)), ks=ks, audit=audit, meter=meter,
         prompt_guard_model=sec.get("prompt_guard_model"),
+        response_format=sec.get("response_format", "json_schema"),
     )
