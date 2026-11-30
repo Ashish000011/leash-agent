@@ -18,6 +18,7 @@ from __future__ import annotations
 import email
 import json
 import secrets
+import socketserver
 import threading
 import time
 from datetime import datetime
@@ -35,6 +36,16 @@ from ..sandbox.stack import calendar_tool
 from ..store import Store
 
 STATIC = Path(__file__).parent / "static"
+
+
+class LocalHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer without one slow lookup. When it binds, Python's HTTP server asks the system for
+    the network name of its address (socket.getfqdn), only to keep it for its logs. On GitHub's macOS
+    runners that took 35 s. Our servers listen on this machine only, so they call themselves "localhost"."""
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)  # what HTTPServer.server_bind does, minus the lookup
+        self.server_name, self.server_port = "localhost", self.server_address[1]
 
 
 def latest_trace(runs: Path) -> Path | None:
@@ -63,7 +74,7 @@ class Dashboard:
         self.cfg = cfg
         self.token = secrets.token_urlsafe(18)
         self.ks = KillSwitch(cfg.paths.kill_file)
-        self.httpd = ThreadingHTTPServer((cfg.host, cfg.port("dashboard")), _handler(self))
+        self.httpd = LocalHTTPServer((cfg.host, cfg.port("dashboard")), _handler(self))
         self.httpd.daemon_threads = True
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True, name="dashboard")
         self._lock = threading.Lock()

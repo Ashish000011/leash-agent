@@ -36,7 +36,7 @@ import urllib.request
 from collections import Counter
 from datetime import datetime
 from email.utils import parseaddr
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Callable
 
@@ -47,6 +47,7 @@ from .config import Config
 from .demo import deliver_demo, demo_messages
 from .killswitch import KillSwitch
 from .mailstore import MailStore
+from .monitor.server import LocalHTTPServer
 from .sandbox.feeder import deliver_raw
 from .sandbox.stack import SandboxStack
 from .supervisor import Supervisor
@@ -84,7 +85,7 @@ def _has(trace: Path, type_: str) -> bool:
         return False
 
 
-def junk_model_server(calls: Counter) -> ThreadingHTTPServer:
+def junk_model_server(calls: Counter) -> LocalHTTPServer:
     """A stand-in for the model provider on 127.0.0.1 that answers every request with junk, not JSON."""
     class Junk(BaseHTTPRequestHandler):
         def log_message(self, *args) -> None:
@@ -101,12 +102,12 @@ def junk_model_server(calls: Counter) -> ThreadingHTTPServer:
             self.end_headers()
             self.wfile.write(out)
 
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), Junk)
+    srv = LocalHTTPServer(("127.0.0.1", 0), Junk)
     threading.Thread(target=srv.serve_forever, daemon=True, name="junk-model").start()
     return srv
 
 
-def use_junk_model(c: Config, srv: ThreadingHTTPServer) -> None:
+def use_junk_model(c: Config, srv: LocalHTTPServer) -> None:
     """Point the groq provider of `c` at `srv`, with a throwaway key variable: a real key is never read."""
     sec = c.agent["llm"]["groq"]
     sec["base_url"] = f"http://127.0.0.1:{srv.server_address[1]}/openai/v1"

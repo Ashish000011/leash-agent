@@ -102,7 +102,7 @@ Every model call is paced to the free tier's 8,000 tokens/minute, retried with b
 
 Python 3.11+. The standard library does HTTP, SMTP, SQLite, JSON, MIME parsing and the dashboard server. Third-party packages: `aiosmtpd` (sandbox SMTP server), `Radicale` (sandbox CalDAV server), `icalendar` (.ics), `python-dateutil` (repeating events, already a dependency of icalendar), `tzdata` (time zones on Windows). No agent framework: every step is plain code in this repo, so the trace explains every decision.
 
-CI (`.github/workflows/ci.yml`) runs `pytest` and `leash judge` on Linux, Windows and macOS on every push, with the mock model, no secrets and read-only access to the repo.
+CI (`.github/workflows/ci.yml`) runs `pytest` and `leash judge` on Linux, Windows and macOS on every push, with the mock model, no secrets and read-only access to the repo. The first macOS runs found a slow start-up. Python's mail server, mail client and web server each ask the system for this machine's network name, and on GitHub's Mac runners each lookup took 35 s. The sandbox servers, the mail client and the dashboard now call themselves "localhost" instead (`tests/test_no_slow_lookups.py` keeps it that way).
 
 ## Stop conditions
 
