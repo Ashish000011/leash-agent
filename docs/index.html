@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leash</title>
+<meta name="description" content="Leash: an inbox and calendar agent on a short leash. Watch a real demo run, or set it up on your own Gmail.">
+<style>
+  :root { --bg:#f6f8fc; --card:#ffffff; --text:#1f1f1f; --muted:#5f6368; --line:#dadce0; --accent:#0b57d0; --accent-text:#ffffff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1b1c1f; --card:#26272b; --text:#e8eaed; --muted:#a8adb4; --line:#3c4043; --accent:#a8c7fa; --accent-text:#062e6f; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:880px; margin:0 auto; padding:56px 16px 40px; }
+  h1 { font-size:40px; margin:0 0 4px; letter-spacing:-0.5px; }
+  .tag { color:var(--muted); margin:0 0 36px; font-size:18px; }
+  .choices { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; }
+  a.choice { display:flex; flex-direction:column; gap:10px; padding:24px; background:var(--card); border:1px solid var(--line); border-radius:16px; color:inherit; text-decoration:none; transition:border-color .15s, transform .15s; }
+  a.choice:hover, a.choice:focus-visible { border-color:var(--accent); transform:translateY(-2px); outline:none; }
+  a.choice h2 { margin:0; font-size:20px; }
+  a.choice p { margin:0; color:var(--muted); }
+  .note { font-size:14px; }
+  .btn { margin-top:auto; align-self:flex-start; padding:10px 18px; border-radius:999px; background:var(--accent); color:var(--accent-text); font-weight:600; }
+  footer { margin-top:40px; color:var(--muted); font-size:14px; }
+  footer a { color:inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Leash</h1>
+  <p class="tag">An inbox &amp; calendar agent on a short leash. The model only reads and points; code does every action, with an undo window, a kill switch and a hash-chained audit trail.</p>
+  <div class="choices">
+    <a class="choice" href="replay/">
+      <h2>Watch the demo run</h2>
+      <p>A real run on openai/gpt-oss-120b, played back in the real dashboard from its saved model answers and audit trail. Nothing to install and no login.</p>
+      <span class="btn">Watch the demo</span>
+    </a>
+    <a class="choice" href="https://github.com/Ashish000011/leash-agent/blob/main/docs/real-inbox.md">
+      <h2>Use it on your own Gmail</h2>
+      <p>Run Leash on your computer and connect your own inbox with a Gmail app password. It reads new mail read-only and saves its replies as drafts, so nothing is sent unless you send it.</p>
+      <p class="note">The password stays in a file on your own computer. I have tested this mode only against a fake mail server so far.</p>
+      <span class="btn">Set it up</span>
+    </a>
+  </div>
+  <footer>Agentware 2026, Inbox &amp; Calendar track. <a href="https://github.com/Ashish000011/leash-agent">Code on GitHub</a> (MIT). Built with Claude Code.</footer>
+</main>
+</body>
+</html>
