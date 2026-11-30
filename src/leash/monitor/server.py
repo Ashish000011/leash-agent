@@ -98,7 +98,7 @@ class Dashboard:
 
     def state(self) -> dict:
         cfg = self.cfg
-        out: dict = {"token": self.token, "owner": cfg.owner_email, "now": time.time()}
+        out: dict = {"token": self.token, "owner": cfg.owner_email, "timezone": cfg.timezone, "now": time.time()}
         out["kill"] = self.ks.info() if self.ks.engaged_now() else None  # follows the file: `leash rearm` counts too
         try:
             out["supervisor"] = json.loads((cfg.paths.runtime / "supervisor.json").read_text(encoding="utf-8"))
@@ -125,7 +125,7 @@ class Dashboard:
                              "seconds_left": left, "run": r["run_id"]})
             out["pending"] = pend
             out["runs"] = [dict(r) for r in store.q("SELECT id, started_at, ended_at, status, stop_reason, items, llm_calls, tokens, cost, risk_spent FROM runs ORDER BY started_at DESC LIMIT 6")]
-            out["messages"] = [dict(r) for r in store.q("SELECT key, run_id, subject, sender, trust, decision, folder, category FROM messages ORDER BY updated_at DESC LIMIT 12")]
+            out["messages"] = [dict(r) for r in store.q("SELECT key, run_id, subject, sender, trust, decision, folder, category, summary, updated_at FROM messages ORDER BY updated_at DESC LIMIT 50")]
             out["recent_actions"] = [dict(r) for r in store.q("SELECT id, type, status, reason, run_id FROM actions ORDER BY created_at DESC LIMIT 15")]
         else:
             out.update(pending=[], runs=[], messages=[], recent_actions=[])
@@ -146,9 +146,9 @@ class Dashboard:
                 if "leash" not in (msg.get("Message-ID") or "") or msg.get("X-Leash-Run") is None:
                     continue
                 items.append({"to": msg.get("To", ""), "subject": msg.get("Subject", ""), "owner": box == owner_box,
-                              "date": msg.get("Date", ""), "mtime": p.stat().st_mtime,
+                              "date": msg.get("Date", ""), "mtime": p.stat().st_mtime, "run": msg.get("X-Leash-Run", ""),
                               "body": readable_text(msg)[:1500]})
-        return sorted(items, key=lambda x: -x["mtime"])[:12]
+        return sorted(items, key=lambda x: -x["mtime"])[:30]
 
     def _calendar(self) -> list[dict]:
         try:
@@ -228,8 +228,12 @@ def _handler(dash: Dashboard):
                 elif u.path == "/api/trace":
                     trace = dash.trace_for(q.get("run"))
                     after = int(q.get("after", 0))
+                    try:  # the page asks for a whole run when it opens one message
+                        limit = max(1, min(int(q.get("limit", 400)), 5000))
+                    except ValueError:
+                        limit = 400
                     recs = [r for r in iter_records(trace) if r["seq"] > after] if trace else []
-                    self._json(200, {"run": trace.parent.name if trace else None, "records": recs[-400:]})
+                    self._json(200, {"run": trace.parent.name if trace else None, "records": recs[-limit:]})
                 elif u.path == "/api/verify":
                     trace = dash.trace_for(q.get("run"))
                     if not trace:

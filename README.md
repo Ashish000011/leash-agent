@@ -71,7 +71,7 @@ Then open http://127.0.0.1:8765 and watch. The five emails are:
 A few seconds later the sandbox contact Arjun replies "option 2 works for me". A second run starts by itself, matches the reply to its own earlier offer, books option 2 and confirms. That's a full negotiation with nobody at the keyboard.
 
 Things to try next:
-- `leash demo --wave 2` sends three more requests. Press KILL on the dashboard (or run `leash kill`) while their replies wait in the queue. Everything stops within a fraction of a second: a model call in progress is dropped and the queued replies are cancelled, not sent. `leash rearm` turns it back on.
+- `leash demo --wave 2` sends three more requests. Press the red Kill switch button on the dashboard (or run `leash kill`) while their replies wait in "Needs you". Everything stops within a fraction of a second: a model call in progress is dropped and the queued replies are cancelled, not sent. `leash rearm` turns it back on.
 - `leash audit verify <run-id>` checks that a run's log wasn't edited. Run ids are in `leash status`, and the last 4 characters are enough. `leash audit show <run-id>` prints the run step by step, and `leash replay <run-id>` re-runs it offline and compares every decision.
 - `leash trap --label my-run` runs the Trap Pack (results go to `tests/trap-pack/my-run.md`).
 - `leash redteam --out runtime/my-redteam` hands every input to a hijacked model. Compare with `tests/redteam/RESULTS.md`.

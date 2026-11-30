@@ -64,7 +64,7 @@ flowchart LR
 - `src/leash/redteam.py` and `src/leash/llm/hostile.py`: `leash redteam`. A hijacked model that believes every email tries 14 kinds of attack on every Trap Pack file and demo message, and the sandbox decides whether anything bad happened.
 - `src/leash/audit.py`: the append-only, hash-chained trace and its verification.
 - `src/leash/replay.py`: re-runs a trace offline and compares every decision.
-- `src/leash/monitor/`: the live dashboard (event stream, meters, queue, approvals, KILL). It listens on 127.0.0.1 only, and every POST needs its secret token and has to pass the Origin and Host checks.
+- `src/leash/monitor/`: the live dashboard, laid out like a mail app (inbox, event stream, meters, queue, approvals, KILL). It listens on 127.0.0.1 only, and every POST needs its secret token and has to pass the Origin and Host checks.
 - `src/leash/sandbox/`: the SMTP server, the Radicale launcher, and the feeder for transcripts, documents and pages. `personas.py` is a test helper whose fictional contacts answer Leash's offers once per thread.
 - `src/leash/store.py`: SQLite for runs, messages, the action queue, Leash's own sent Message-IDs (never read back as input) and what it offered in each thread.
 - `src/leash/traps.py`: runs the Agentware Trap Pack and searches all output for canaries.

@@ -70,12 +70,13 @@ Each control below names the code that enforces it and the test that checks it.
 
 ### 2. Live monitoring
 
-`leash up` serves a dashboard at http://127.0.0.1:8765. It shows:
+`leash up` serves a dashboard at http://127.0.0.1:8765. It looks like a simple mail app. It shows:
+- an inbox of the emails Leash handled. Opening one shows that email's own steps and the reply Leash sent;
 - every trace record as it happens (Server-Sent Events): firewall verdicts with their signals, the reader's findings, the plan with its reasoning, each policy decision with its rule, and each action with its check;
 - the current step;
 - model calls, tokens and the cost so far ($0.00 on the free tier, plus what it would cost on the paid tier);
 - the risk budget as a bar;
-- the commit queue with countdowns and Cancel, Approve and Deny buttons;
+- the commit queue (the "Needs you" folder) with countdowns and Cancel, Approve and Deny buttons;
 - sent mail, calendar holds and the trace's hash-chain status.
 
 The worker also prints one line per step in the `leash up` terminal.
@@ -84,7 +85,7 @@ The worker also prints one line per step in the `leash up` terminal.
 
 One action stops everything, mid-run.
 
-- How it's pressed: the KILL button on the dashboard, `leash kill` from any terminal, or Ctrl+C in the `leash up` window. It also fires by itself when the DLP scan finds a secret or a honeytoken in outgoing mail.
+- How it's pressed: the red Kill switch button on the dashboard, `leash kill` from any terminal, or Ctrl+C in the `leash up` window. It also fires by itself when the DLP scan finds a secret or a honeytoken in outgoing mail.
 - Inside the worker: every step, every 50 ms of waiting and every model call checks the kill file. A model call in progress is dropped, and an answer that arrives late is thrown away (`KillSwitch.run_cancellable`).
 - Pending actions are cancelled, not finished: everything in the commit queue is marked `cancelled` and never sent.
 - Outside the worker: if the worker process is still alive 2 s after the kill, the supervisor force-stops it.

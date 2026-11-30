@@ -37,7 +37,7 @@ Each step lists what you do and what to say in the voice-over. The times are for
 3. **0:27–0:35 · The trigger.** In terminal 2, type `leash demo`, then take your hands off the keyboard.
    > Five emails arrive. From here on, nobody touches the keyboard.
 
-4. **0:35–1:35 · The unattended run** (sped up ×4 while it waits for the model). Do nothing. Say each line as it appears on the dashboard:
+4. **0:35–1:35 · The unattended run** (sped up ×4 while it waits for the model). Do nothing. Say each line as its email shows up in the Inbox:
    > Priya asks for a free time. Leash puts a tentative hold on the calendar, queues a confirmation and adds a follow-up.
    >
    > Arjun's time clashes with a lecture, so Leash offers three free alternatives.
@@ -55,7 +55,7 @@ Each step lists what you do and what to say in the voice-over. The times are for
 5. **1:35–1:55 · Negotiation** (sped up). Do nothing.
    > Arjun answers: option 2 works. A second run starts on its own. Leash checks its own record of what it offered, not the quoted email, books option 2 and confirms.
 
-6. **1:55–2:25 · Kill switch.** In terminal 2, type `leash demo --wave 2`. When two replies are waiting in the queue, click **KILL**.
+6. **1:55–2:25 · Kill switch.** In terminal 2, type `leash demo --wave 2`. Open **Needs you**. When two replies are waiting there, click the red **Kill switch** button.
    > Three more requests. This time I'll stop it halfway.
    >
    > One click, and everything stops within a fraction of a second. The replies waiting in the queue are cancelled, not sent. Nothing runs again until a human re-arms it.
