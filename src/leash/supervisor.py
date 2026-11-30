@@ -105,8 +105,10 @@ class Supervisor:
             cmd += ["--provider", self.provider]
         # The worker builds its own Config, so hand it this one's folders and ports: a judge or test
         # sandbox runs on shifted ports, and its worker must never reach another stack's mail or calendar.
+        # LEASH_INBOX: the worker reads the same inbox as this supervisor (real-inbox mode or the sandbox),
+        # set explicitly so a stray value in the environment can never switch a sandbox run to a real mailbox.
         env = {**os.environ, "LEASH_HOME": str(self.cfg.paths.root), "LEASH_RUNTIME": str(self.cfg.paths.runtime),
-               "PYTHONUNBUFFERED": "1",
+               "PYTHONUNBUFFERED": "1", "LEASH_INBOX": "real" if self.cfg.real else "sandbox",
                **{f"LEASH_{n.upper()}_PORT": str(self.cfg.port(n)) for n in ("smtp", "caldav", "web", "dashboard")}}
         kw: dict = {}
         if os.name == "nt":  # Ctrl+C in this console must not reach the worker; the kill switch does that

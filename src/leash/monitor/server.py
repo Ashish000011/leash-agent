@@ -145,19 +145,41 @@ class Dashboard:
                     continue
                 if "leash" not in (msg.get("Message-ID") or "") or msg.get("X-Leash-Run") is None:
                     continue
+                # Real-inbox mode keeps a local copy of what it drafted or sent; this line says where the real one is.
+                where = str(msg.get("X-Leash-Outbox") or "")
+                body = readable_text(msg)
                 items.append({"to": msg.get("To", ""), "subject": msg.get("Subject", ""), "owner": box == owner_box,
                               "date": msg.get("Date", ""), "mtime": p.stat().st_mtime, "run": msg.get("X-Leash-Run", ""),
-                              "body": readable_text(msg)[:1500]})
-        return sorted(items, key=lambda x: -x["mtime"])[:30]
+                              "body": (f"[{where}]\n\n{body}" if where else body)[:1500],
+                              "outbox": where, "draft": where.startswith("saved as a draft"),
+                              "mid": msg.get("Message-ID", "")})
+        # One entry per message: with real sending on, a note to the owner also comes back in through IMAP.
+        items.sort(key=lambda x: (not x["outbox"], -x["mtime"]))
+        seen, unique = set(), []
+        for item in items:
+            if item["mid"] not in seen:
+                seen.add(item["mid"])
+                unique.append(item)
+        return sorted(unique, key=lambda x: -x["mtime"])[:30]
 
     def _calendar(self) -> list[dict]:
+        tool, items = None, []
         try:
-            items = calendar_tool(self.cfg).items()
+            tool = calendar_tool(self.cfg)
+            # The page asks every second. A real CalDAV server (real-inbox mode) is asked at most once a minute,
+            # also when it fails.
+            cached = getattr(self, "_cal_cache", None)
+            if tool.remote and cached is not None and time.monotonic() - cached[0] < 60:
+                return cached[1]
+            items = tool.items()
         except Exception:
-            return []
+            items = []
         out = [{"uid": i.uid, "kind": i.kind, "title": i.title, "start": i.start.isoformat() if i.start else "",
                 "status": i.status} for i in items if i.uid.startswith("leash-")]
-        return sorted(out, key=lambda x: x["start"])[:12]
+        out = sorted(out, key=lambda x: x["start"])[:12]
+        if tool is not None and tool.remote:
+            self._cal_cache = (time.monotonic(), out)
+        return out
 
     def act(self, path: str) -> tuple[int, dict]:
         cfg = self.cfg

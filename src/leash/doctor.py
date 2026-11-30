@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import socket
 import sys
 import tempfile
@@ -41,7 +42,9 @@ def doctor(cfg: Config, call_model: bool = True) -> int:
         running = bool(json.loads((cfg.paths.runtime / "supervisor.json").read_text(encoding="utf-8")).get("pid"))
     except (OSError, ValueError):
         pass
-    for name in ("smtp", "caldav", "dashboard"):
+    # Real-inbox mode has no sandbox SMTP server, and no local calendar either when LEASH_CALDAV_URL is set.
+    local = ["dashboard"] if cfg.real and os.environ.get("LEASH_CALDAV_URL", "").strip() else ["caldav", "dashboard"]
+    for name in local if cfg.real else ["smtp", "caldav", "dashboard"]:
         port = cfg.port(name)
         free = _port_free(cfg.host, port)
         rows.append((f"port {port} ({name})", free or running,
@@ -62,9 +65,13 @@ def doctor(cfg: Config, call_model: bool = True) -> int:
             rows.append(("Prompt Guard", score is not None, "unavailable (optional)" if score is None else f"injection score {score:.2f} on a test attack"))
         except BaseException as e:  # noqa: BLE001 - report, never crash
             rows.append(("model call", False, f"{type(e).__name__}: {str(e)[:160]}"))
+    if cfg.real:  # `leash doctor --real`: log in to the real mailbox. Reads nothing, sends nothing, prints no secret.
+        from .realmail import check_logins
+        rows += check_logins(cfg)
     width = max(len(r[0]) for r in rows)
     for name, ok, info in rows:
         print(f"  {'OK ' if ok else 'FAIL'}  {name:<{width}}  {info}")
     bad = [r for r in rows if not r[1]]
-    print("\nall good: run `leash up --fresh` then `leash demo`" if not bad else f"\n{len(bad)} problem(s) above")
+    good = "all good: run `leash up --real`" if cfg.real else "all good: run `leash up --fresh` then `leash demo`"
+    print("\n" + good if not bad else f"\n{len(bad)} problem(s) above")
     return 0 if not bad else 1
