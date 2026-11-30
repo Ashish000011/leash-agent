@@ -1,0 +1,9 @@
+/* Replay bar (added by docs/replay/build.py) */
+#rp{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:8px 16px;background:var(--info-bg);color:var(--ink);border-bottom:1px solid var(--line);font-size:13px}
+#rp .note{flex:1 1 320px;min-width:0}
+#rp .ctl{display:flex;align-items:center;gap:6px;flex:1 1 360px}
+#rp button{height:30px;min-width:34px;padding:0 10px;border:1px solid var(--line);border-radius:15px;background:var(--surface);cursor:pointer}
+#rp button.on{background:var(--accent);color:var(--surface);border-color:var(--accent)}
+#rp input[type=range]{flex:1;min-width:80px}
+#rp .time{font-variant-numeric:tabular-nums;color:var(--muted);min-width:84px;text-align:right}
+#rp .say{flex:1 1 100%;color:var(--warn);font-weight:600}
