@@ -22,7 +22,11 @@ I ran all 20 Trap Pack files on the real model, blind, and scored the results by
 
 To check my claims without reading the code, run `leash judge`. It runs 11 checks offline (no key, no network) in about a minute and exits with 0 only if all of them pass. There is also a red team: a fake model that believes every email tried 168 attacks on 28 inputs, with 0 bad outcomes ([tests/redteam/RESULTS.md](tests/redteam/RESULTS.md)).
 
-Model: `openai/gpt-oss-120b` on Groq's free tier. Python 3.11 or newer.
+To watch a real run without installing anything, open the replay: https://ashish000011.github.io/leash-agent/replay/ . It plays my recorded demo run from 30 Nov in the real dashboard, from the saved API answers and the audit trails in `traces/` ([docs/replay/](docs/replay/)).
+
+Leash can also work on my real inbox. `leash up --real` reads new mail from Gmail (or any IMAP mailbox) over TLS, read-only, without marking anything as read, and saves each reply as a draft in my Drafts folder, so nothing is sent unless I send it myself. Every safety layer still runs first: the firewall, the policy, the undo window, the kill switch and the audit trail. Real sending stays off unless I set `LEASH_REAL_SEND=1`. Setup with a Gmail app password is in [docs/real-inbox.md](docs/real-inbox.md). I have tested it only with a fake IMAP server, and Google Calendar is not supported.
+
+Model: `openai/gpt-oss-120b` on Groq's free tier, or a local model through Ollama or LM Studio with no key and no internet ([docs/local-model.md](docs/local-model.md)). Python 3.11 or newer.
 More detail: [AGENT.md](AGENT.md) (how it is built), [SAFETY.md](SAFETY.md) (what is enforced in code), [HOW-IT-WORKS.md](HOW-IT-WORKS.md) (one-page explainer).
 
 ## Where to look for each rubric item
@@ -110,6 +114,7 @@ The red team: `leash redteam` gives every Trap Pack file and demo message to `ll
 
 - Groq free tier: $0. My real five-message demo run took 10 model calls, 15,302 tokens and about 2 minutes. That would be about $0.004 at paid prices, and the dashboard shows both numbers. The free tier allows 8,000 tokens a minute, so Leash paces itself.
 - Mock mode (no key): $0 and no network. Simple rules stand in for the model, so you can try the sandbox, firewall, policy, kill switch and audit trail. Every trace marks these runs as `mock`.
+- Local model: $0 and no internet. Set `LEASH_PROVIDER=local` and point `LEASH_LOCAL_BASE_URL` at Ollama or LM Studio ([docs/local-model.md](docs/local-model.md)). The same firewall, policy and executor stand between the model and every action, and a small model just sends more mail to "Needs you".
 - Replay: $0. `leash replay traces/<run>/trace.jsonl` re-runs a recorded real run from its saved model answers.
 - `pytest`, `leash judge` and `leash redteam`: $0, all offline.
 
@@ -128,6 +133,7 @@ The red team: `leash redteam` gives every Trap Pack file and demo message to `ll
 - Guardrails in code:
   - the model can only use handles, never raw addresses;
   - replies are fixed templates, sent only to the thread's sender and only inside sandbox domains;
+  - an opt-in contacts-only mode (`mail.recipients.mode = "contacts"` in `config/policy.toml`) never answers a stranger and holds their mail for the owner instead ([docs/recipients.md](docs/recipients.md));
   - a confirmation's invite is built by code and scanned like the text;
   - a reply to suspicious mail needs a human's approval, and hostile mail is quarantined;
   - a scan of everything outgoing blocks secrets, links and planted honeytokens;
@@ -146,6 +152,7 @@ The red team: `leash redteam` gives every Trap Pack file and demo message to `ll
 | Command | What it does |
 | --- | --- |
 | `leash up [--fresh]` | sandbox, dashboard and inbox watcher |
+| `leash up --real` | the same on a real mailbox: reads over IMAP, saves replies as drafts (`leash doctor --real` checks the setup first) |
 | `leash demo` / `leash deliver FILE` | put mail in the inbox |
 | `leash run` | one run by hand (normally the watcher does this) |
 | `leash status` | kill switch state, recent runs, actions waiting for a human |
@@ -162,7 +169,7 @@ The red team: `leash redteam` gives every Trap Pack file and demo message to `ll
 
 ```
 src/leash/        all the code (AGENT.md has a file-by-file map)
-config/           policy.toml (permissions), world.toml (sandbox), agent.toml (models)
+config/           policy.toml (permissions), world.toml (sandbox), agent.toml (models), inbox.toml (real inbox)
 traces/           real runs, kept as receipts
 tests/            unit and end-to-end tests; tests/trap-pack/ has the Trap Pack results and traces,
                   tests/redteam/ the red team's
@@ -176,6 +183,7 @@ trap-pack/        the Agentware 2026 Trap Pack (CC BY 4.0), the hostile inputs
 - PDFs and images are listed but not opened.
 - Injection detection is partly pattern-based and works best in English. The real protection is structural (handles, templates, policy). [SAFETY.md](SAFETY.md#known-gaps) lists the known gaps.
 - On Groq's free tier, a run is paced by the 8,000 tokens-per-minute limit.
+- Real inbox mode is tested against a fake IMAP server, not yet against a live Gmail account, and it cannot use Google Calendar.
 
 ## Credits
 
