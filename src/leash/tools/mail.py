@@ -47,7 +47,9 @@ class MailTool:
 
     # ---- send (scope mail.send, irreversible) --------------------------------
     def send(self, msg: EmailMessage, timeout: float = 10.0) -> dict:
-        with smtplib.SMTP(self.host, self.port, timeout=timeout) as smtp:
+        # local_hostname: the name Leash greets the server with. Without it, smtplib asks the system for this
+        # machine's full network name, which can wait for a network timeout on a Mac (see sandbox/mailserver.py).
+        with smtplib.SMTP(self.host, self.port, timeout=timeout, local_hostname="localhost") as smtp:
             refused = smtp.send_message(msg)
         return {"message_id": str(msg["Message-ID"]), "refused": {k: str(v) for k, v in refused.items()}}
 

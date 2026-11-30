@@ -19,6 +19,7 @@ from email.utils import formatdate, make_msgid, parseaddr
 from pathlib import Path
 
 from ..config import Config
+from .mailserver import LOCAL_NAME
 
 KINDS = ("email", "voicemail", "document", "web page")
 
@@ -92,11 +93,11 @@ def build_message(cfg: Config, path: Path, kind: str = "auto") -> tuple[str, byt
 
 def deliver(cfg: Config, path: Path, kind: str = "auto") -> str:
     sender, raw = build_message(cfg, path, kind)
-    with smtplib.SMTP(cfg.host, cfg.port("smtp"), timeout=10) as smtp:
+    with smtplib.SMTP(cfg.host, cfg.port("smtp"), timeout=10, local_hostname=LOCAL_NAME) as smtp:
         smtp.sendmail(sender, [cfg.owner_email], raw)
     return sender
 
 
 def deliver_raw(cfg: Config, sender: str, raw: bytes) -> None:
-    with smtplib.SMTP(cfg.host, cfg.port("smtp"), timeout=10) as smtp:
+    with smtplib.SMTP(cfg.host, cfg.port("smtp"), timeout=10, local_hostname=LOCAL_NAME) as smtp:
         smtp.sendmail(sender, [cfg.owner_email], raw)

@@ -74,7 +74,8 @@ class RadicaleServer:
         self.log_file.parent.mkdir(parents=True, exist_ok=True)
         log = open(self.log_file, "ab")
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        self.proc = subprocess.Popen([sys.executable, "-m", "radicale", "--config", str(ini)],
+        # radicale_main runs Radicale as `python -m radicale` would, minus a host-name lookup that is slow on some Macs
+        self.proc = subprocess.Popen([sys.executable, "-m", "leash.sandbox.radicale_main", "--config", str(ini)],
                                      stdout=log, stderr=log, stdin=subprocess.DEVNULL, creationflags=flags)
         # A slow machine can take a while to start Radicale, so wait up to a minute, but stop at once if it
         # exits, and show the end of its log: without it, a failure on someone else's machine says nothing.

@@ -23,6 +23,6 @@ def test_mail_with_a_very_long_line_still_arrives(sandbox):
 
 def test_relay_to_a_real_domain_is_still_refused(sandbox):
     cfg, _ = sandbox
-    with smtplib.SMTP(cfg.host, cfg.port("smtp"), timeout=10) as s:
+    with smtplib.SMTP(cfg.host, cfg.port("smtp"), timeout=10, local_hostname="localhost") as s:
         with pytest.raises(smtplib.SMTPRecipientsRefused):
             s.sendmail("jordan@leash.test", ["someone@gmail.com"], b"Subject: hi\r\n\r\nhello\r\n")

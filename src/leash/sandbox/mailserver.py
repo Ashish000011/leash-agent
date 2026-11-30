@@ -15,6 +15,11 @@ from aiosmtpd.smtp import SMTP
 
 from ..mailstore import MailStore
 
+# The name the sandbox server greets with, and Leash's own mail client with it. Left out, both ask the
+# system for this machine's full network name (socket.getfqdn), and on some Macs that waits for a network
+# timeout: on GitHub's macOS runners the server then missed its 10-second start-up limit.
+LOCAL_NAME = "localhost"
+
 
 class _LenientSMTP(SMTP):
     # RFC 5321 caps lines at 1000 octets, but real mail (HTML pasted without line breaks) often breaks that,
@@ -72,7 +77,8 @@ class SandboxSMTP:
     def __init__(self, store: MailStore, suffixes: list[str], host: str, port: int,
                  log: Callable[[str], None] | None = None, personas=None):
         self.handler = SandboxHandler(store, suffixes, log, personas)
-        self.controller = _Controller(self.handler, hostname=host, port=port, ready_timeout=10)
+        self.controller = _Controller(self.handler, hostname=host, port=port, ready_timeout=10,
+                                      server_hostname=LOCAL_NAME)
 
     def start(self) -> None:
         self.controller.start()
