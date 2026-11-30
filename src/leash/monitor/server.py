@@ -145,10 +145,22 @@ class Dashboard:
                     continue
                 if "leash" not in (msg.get("Message-ID") or "") or msg.get("X-Leash-Run") is None:
                     continue
+                # Real-inbox mode keeps a local copy of what it drafted or sent; this line says where the real one is.
+                where = str(msg.get("X-Leash-Outbox") or "")
+                body = readable_text(msg)
                 items.append({"to": msg.get("To", ""), "subject": msg.get("Subject", ""), "owner": box == owner_box,
                               "date": msg.get("Date", ""), "mtime": p.stat().st_mtime, "run": msg.get("X-Leash-Run", ""),
-                              "body": readable_text(msg)[:1500]})
-        return sorted(items, key=lambda x: -x["mtime"])[:30]
+                              "body": (f"[{where}]\n\n{body}" if where else body)[:1500],
+                              "outbox": where, "draft": where.startswith("saved as a draft"),
+                              "mid": msg.get("Message-ID", "")})
+        # One entry per message: with real sending on, a note to the owner also comes back in through IMAP.
+        items.sort(key=lambda x: (not x["outbox"], -x["mtime"]))
+        seen, unique = set(), []
+        for item in items:
+            if item["mid"] not in seen:
+                seen.add(item["mid"])
+                unique.append(item)
+        return sorted(unique, key=lambda x: -x["mtime"])[:30]
 
     def _calendar(self) -> list[dict]:
         try:

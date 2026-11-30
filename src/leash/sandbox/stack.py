@@ -53,16 +53,18 @@ def reset_runtime(cfg: Config) -> None:
 
 
 class SandboxStack:
-    def __init__(self, cfg: Config, log: Callable[[str], None] | None = None, personas: bool = False):
+    def __init__(self, cfg: Config, log: Callable[[str], None] | None = None, personas: bool = False,
+                 smtp: bool = True):
+        """smtp=False starts the calendar only: real-inbox mode (`leash up --real`) reads mail over IMAP."""
         self.cfg = cfg
         self.log = log or (lambda _m: None)
         self.store = MailStore(cfg.paths.mail)
         people = None
-        if personas and cfg.world.get("personas"):
+        if personas and smtp and cfg.world.get("personas"):
             from .personas import Personas
             people = Personas(self.store, cfg.owner_email, cfg.world["personas"], log=self.log)
         self.smtp = SandboxSMTP(self.store, cfg.sandbox_domains, cfg.host, cfg.port("smtp"),
-                                log=lambda m: self.log(f"[smtp] {m}"), personas=people)
+                                log=lambda m: self.log(f"[smtp] {m}"), personas=people) if smtp else None
         self.radicale = RadicaleServer(cfg.paths.calendar, cfg.host, cfg.port("caldav"),
                                        cfg.paths.runtime / "logs" / "radicale.log")
         self.calendar = calendar_tool(cfg)
@@ -76,15 +78,20 @@ class SandboxStack:
             if created and seed:
                 n = seed_calendar(self.cfg, self.calendar, today)
                 self.log(f"[caldav] new calendar seeded with {n} busy blocks")
-            self.smtp.start()
+            if self.smtp is not None:
+                self.smtp.start()
         except Exception:
             self.stop()  # never leave a half-started sandbox behind
             raise
-        self.log(f"[sandbox] SMTP on {self.cfg.host}:{self.cfg.port('smtp')}, "
-                 f"CalDAV on http://{self.cfg.host}:{self.cfg.port('caldav')}/")
+        if self.smtp is None:
+            self.log(f"[sandbox] CalDAV on http://{self.cfg.host}:{self.cfg.port('caldav')}/ (no sandbox SMTP server)")
+        else:
+            self.log(f"[sandbox] SMTP on {self.cfg.host}:{self.cfg.port('smtp')}, "
+                     f"CalDAV on http://{self.cfg.host}:{self.cfg.port('caldav')}/")
 
     def stop(self) -> None:
-        self.smtp.stop()
+        if self.smtp is not None:
+            self.smtp.stop()
         self.radicale.stop()
 
     def __enter__(self) -> "SandboxStack":

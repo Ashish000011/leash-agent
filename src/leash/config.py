@@ -7,6 +7,7 @@ config/*.toml, so a reviewer can read the whole policy in one place.
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -73,7 +74,8 @@ class Paths:
 class Config:
     """Read-only view over config/{policy,world,agent}.toml plus runtime paths."""
 
-    def __init__(self, root: Path | None = None, runtime: Path | None = None, port_offset: int = 0):
+    def __init__(self, root: Path | None = None, runtime: Path | None = None, port_offset: int = 0,
+                 real: bool | None = None):
         root = (root or find_root()).resolve()
         load_dotenv(root / ".env")
         rt = runtime or Path(os.environ.get("LEASH_RUNTIME", str(root / "runtime")))
@@ -82,6 +84,15 @@ class Config:
         self.policy = self._load("policy.toml")
         self.world = self._load("world.toml")
         self.agent = self._load("agent.toml")
+        # Real-inbox mode (`leash up --real`, docs/real-inbox.md). Off unless asked for: `leash up --real`
+        # sets LEASH_INBOX=real for itself and the runs it starts. Settings in config/inbox.toml, secrets in .env.
+        self.inbox = self._load("inbox.toml") if (self.paths.config / "inbox.toml").exists() else {}
+        self.real = os.environ.get("LEASH_INBOX", "").strip().lower() == "real" if real is None else bool(real)
+        if self.real:
+            # Real addresses are outside the sandbox domains, so replies may go to the domains listed in
+            # config/inbox.toml plus the owner's own (for the digest). Every other policy rule is unchanged,
+            # and the run's trace records this list (run.start -> policy.send_domains).
+            self.policy.setdefault("mail", {}).setdefault("send", {})["allowed_domains"] = self.real_send_domains
 
     def _load(self, name: str) -> dict[str, Any]:
         with open(self.paths.config / name, "rb") as f:
@@ -105,14 +116,30 @@ class Config:
     def agt(self, dotted: str, default: Any = None) -> Any:
         return self.dig(self.agent, dotted, default)
 
+    def inb(self, dotted: str, default: Any = None) -> Any:
+        return self.dig(self.inbox, dotted, default)
+
     # ---- convenience -------------------------------------------------------
     @property
     def owner_email(self) -> str:
+        if self.real:  # the mailbox Leash reads, unless config/inbox.toml names another address
+            return str(self.inb("real.owner_email", "") or os.environ.get("LEASH_IMAP_USER", "")).strip().lower()
         return str(self.wld("owner.email")).lower()
 
     @property
     def owner_name(self) -> str:
+        if self.real:
+            name = str(self.inb("real.owner_name", "") or "").strip()
+            words = [w.capitalize() for w in re.split(r"[._+-]+", self.owner_email.split("@")[0]) if w.isalpha()]
+            return name or " ".join(words) or self.owner_email.split("@")[0] or "the owner"
         return str(self.wld("owner.name"))
+
+    @property
+    def real_send_domains(self) -> list[str]:
+        """Real-inbox mode: the domains replies may go to (config/inbox.toml) plus the owner's own."""
+        own = self.owner_email.rsplit("@", 1)[1] if "@" in self.owner_email else ""
+        listed = [str(d).strip().lower() for d in self.inb("real.allowed_domains", []) or []]
+        return sorted({d for d in [*listed, own] if d})
 
     @property
     def timezone(self) -> str:
@@ -128,6 +155,8 @@ class Config:
 
     @property
     def contacts(self) -> list[dict]:
+        if self.real:  # the sandbox's fictional contacts mean nothing in a real mailbox
+            return list(self.inbox.get("contacts", []))
         return list(self.world.get("contacts", []))
 
     def port(self, name: str) -> int:

@@ -1,0 +1,33 @@
+# Real-inbox mode: `leash up --real` reads a real mailbox over IMAP instead of the sandbox.
+# Step-by-step setup (Gmail app password): docs/real-inbox.md
+#
+# Nothing secret goes in this file. The server names, the login and the password live in the
+# git-ignored .env (LEASH_IMAP_HOST, LEASH_IMAP_USER, LEASH_IMAP_PASSWORD, ...; see .env.example).
+# The sandbox (`leash up`, `leash demo`, `leash judge`) never reads this file.
+
+[real]
+# The folder Leash watches. It is opened read-only, and messages are fetched with BODY.PEEK[],
+# so Leash never marks anything read, flags, moves or deletes it. On the very first start Leash
+# only notes the newest message: mail that was already there is never read.
+mailbox = "INBOX"
+poll_seconds = 30
+# At most this many new messages are fetched in one poll; the rest come on the next one.
+max_per_poll = 25
+
+# Where replies go. By default they are saved in the Drafts folder (found by its \Drafts flag,
+# "[Gmail]/Drafts" on Gmail) and nothing is sent. Sending is turned on only by LEASH_REAL_SEND=1
+# in .env, never from this file. Leave empty to find the folder by its flag.
+drafts_folder = ""
+
+# Replies may only be addressed to these domains. The owner's own domain is always added, so the
+# end-of-run digest can reach the owner. Every other policy rule (config/policy.toml) still applies.
+allowed_domains = []
+
+# The owner is the IMAP login (LEASH_IMAP_USER) unless set here.
+owner_email = ""
+owner_name = ""
+
+# Known contacts for the input firewall (it flags a stranger who uses a contact's name).
+# [[contacts]]
+# name = "Priya Nair"
+# email = "priya@example.com"

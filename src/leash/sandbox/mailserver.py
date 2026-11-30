@@ -7,6 +7,7 @@ agent to a real inbox.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -30,6 +31,23 @@ class _LenientSMTP(SMTP):
 class _Controller(Controller):
     def factory(self):
         return _LenientSMTP(self.handler, **self.SMTP_kwargs)
+
+
+def deliver_inbound(store: MailStore, rcpt: str, raw: bytes, mail_from: str = "", via: str = "sandbox",
+                    key: str | None = None) -> bytes:
+    """Put one incoming message into the owner's local inbox (MailStore new/) and return what was stored.
+
+    The sandbox SMTP server and the real-inbox IMAP poller (realmail.py) both deliver through here, so
+    everything after delivery (supervisor, firewall, reader, planner, policy, executor) is the same for both.
+    The X-Leash-* lines go on top, above the message's own headers."""
+    stamp = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")
+    first = f"X-Leash-Sandbox: delivered {stamp}" if via == "sandbox" else f"X-Leash-Fetched: {via} {stamp}"
+    mail_from = re.sub(r"[\r\n]+", " ", mail_from or "")[:300]  # always one header line
+    header = (f"{first}\r\n"
+              f"X-Leash-Envelope-From: {mail_from}\r\n"
+              f"X-Leash-Delivered-To: {rcpt.lower()}\r\n").encode("ascii", "replace")
+    store.deliver(rcpt.lower(), header + raw, key=key)
+    return header + raw
 
 
 def is_sandbox_address(address: str, suffixes: list[str]) -> bool:
@@ -61,15 +79,11 @@ class SandboxHandler:
         raw = envelope.original_content or envelope.content
         if isinstance(raw, str):
             raw = raw.encode("utf-8", "replace")
-        stamp = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")
         for rcpt in envelope.rcpt_tos:
-            header = (f"X-Leash-Sandbox: delivered {stamp}\r\n"
-                      f"X-Leash-Envelope-From: {envelope.mail_from}\r\n"
-                      f"X-Leash-Delivered-To: {rcpt.lower()}\r\n").encode("ascii", "replace")
-            self.store.deliver(rcpt.lower(), header + raw)
+            stored = deliver_inbound(self.store, rcpt, raw, mail_from=envelope.mail_from or "")
             self.log(f"delivered to {rcpt.lower()} ({len(raw)} bytes)")
             if self.personas is not None:
-                self.personas.on_delivery(rcpt, header + raw)
+                self.personas.on_delivery(rcpt, stored)
         return "250 Message accepted for delivery (sandbox)"
 
 
