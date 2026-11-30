@@ -36,6 +36,7 @@ import smtplib
 import ssl
 import threading
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from email import policy as email_policy
 from email.message import EmailMessage
@@ -50,7 +51,7 @@ from .mailstore import MailStore
 from .sandbox.mailserver import LOCAL_NAME, deliver_inbound
 
 SEND_ENV = "LEASH_REAL_SEND"
-PASSWORD_ENVS = ("LEASH_IMAP_PASSWORD", "LEASH_REAL_SMTP_PASSWORD")
+PASSWORD_ENVS = ("LEASH_IMAP_PASSWORD", "LEASH_REAL_SMTP_PASSWORD", "LEASH_CALDAV_PASSWORD")
 
 
 class RealMailError(Exception):
@@ -102,6 +103,10 @@ class RealSettings:
     max_per_poll: int
     drafts_folder: str
     timeout: float = 30.0
+    # Optional: a calendar on a real CalDAV server (https + basic auth). Empty = the local sandbox calendar.
+    caldav_url: str = ""
+    caldav_user: str = ""
+    caldav_password: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls, cfg: Config) -> "RealSettings":
@@ -115,14 +120,24 @@ class RealSettings:
                    mailbox=str(cfg.inb("real.mailbox", "INBOX") or "INBOX"),
                    poll_seconds=max(5.0, float(cfg.inb("real.poll_seconds", 30) or 30)),
                    max_per_poll=max(1, int(cfg.inb("real.max_per_poll", 25) or 25)),
-                   drafts_folder=str(cfg.inb("real.drafts_folder", "") or ""))
+                   drafts_folder=str(cfg.inb("real.drafts_folder", "") or ""),
+                   caldav_url=_env("LEASH_CALDAV_URL"),
+                   caldav_user=_env("LEASH_CALDAV_USER") or _env("LEASH_IMAP_USER"),
+                   caldav_password=_app_password(_env("LEASH_CALDAV_PASSWORD")) or password)
 
     @property
     def mode(self) -> str:
         return "send" if self.send else "drafts"
 
+    @property
+    def caldav_where(self) -> str:
+        """The calendar server's address without the path (the path often holds the account name)."""
+        parts = urllib.parse.urlsplit(self.caldav_url)
+        return f"{parts.scheme}://{parts.hostname}" if parts.hostname else "(no host)"
+
     def secrets(self) -> list[str]:
-        return [s for s in {self.password, self.smtp_password, *(os.environ.get(n, "") for n in PASSWORD_ENVS)} if s]
+        return [s for s in {self.password, self.smtp_password, self.caldav_password,
+                            *(os.environ.get(n, "") for n in PASSWORD_ENVS)} if s]
 
     def problems(self) -> list[str]:
         """What is missing or wrong, by setting name. Never a value."""
@@ -137,7 +152,21 @@ class RealSettings:
             out.append(f"{SEND_ENV}=1 but LEASH_REAL_SMTP_HOST is not set")
         if self.smtp_host and not 0 < self.smtp_port < 65536:
             out.append("LEASH_REAL_SMTP_PORT is not a port number")
+        if self.caldav_url:
+            parts = urllib.parse.urlsplit(self.caldav_url)
+            local = parts.hostname in ("127.0.0.1", "localhost", "::1")  # the same rule as CalendarTool.from_url
+            if parts.scheme != "https" and not (parts.scheme == "http" and local):
+                out.append("LEASH_CALDAV_URL must start with https:// (basic auth sends the password each time)")
+            if not self.caldav_user or not self.caldav_password:
+                out.append("LEASH_CALDAV_URL is set but there is no CalDAV login (LEASH_CALDAV_USER, LEASH_CALDAV_PASSWORD)")
         return out
+
+    def calendar(self, cfg: Config):
+        """The real CalDAV calendar when LEASH_CALDAV_URL is set, else None (the local sandbox calendar)."""
+        if not self.caldav_url:
+            return None
+        from .tools.calendar import CalendarTool
+        return CalendarTool.from_url(self.caldav_url, self.caldav_user, self.caldav_password, cfg.timezone)
 
 
 def describe(s: RealSettings) -> list[str]:
@@ -149,6 +178,11 @@ def describe(s: RealSettings) -> list[str]:
                      f"after the policy check and the undo window")
     else:
         lines.append("[mail] drafts mode: replies are saved in your Drafts folder; nothing is sent")
+    if s.caldav_url:
+        lines.append(f"[caldav] your calendar on {s.caldav_where} (CalDAV over https): Leash reads busy time and "
+                     f"adds only its own tentative holds and follow-ups; it never deletes anything")
+    else:
+        lines.append("[caldav] the local sandbox calendar (set LEASH_CALDAV_URL to use a real CalDAV calendar)")
     return lines
 
 
@@ -485,4 +519,15 @@ def check_logins(cfg: Config) -> list[tuple[str, bool, str]]:
             rows.append((name, False, redact(f"{type(e).__name__}: {e}", s.secrets())[:200]))
     else:
         rows.append(("SMTP login", True, "not set (only needed for send mode)"))
+    if s.caldav_url:
+        name = f"CalDAV login ({s.caldav_where})"
+        try:
+            cal = s.calendar(cfg)
+            status, _ = cal._req("PROPFIND", cal.base, b"", {"Depth": "0"})
+            ok = status in (200, 207)
+            rows.append((name, ok, "logged in; calendar found" if ok else f"HTTP {status} (check the URL and the login)"))
+        except Exception as e:
+            rows.append((name, False, redact(f"{type(e).__name__}: {e}", s.secrets())[:200]))
+    else:
+        rows.append(("calendar", True, "the local sandbox calendar"))
     return rows

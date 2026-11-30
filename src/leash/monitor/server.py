@@ -163,13 +163,23 @@ class Dashboard:
         return sorted(unique, key=lambda x: -x["mtime"])[:30]
 
     def _calendar(self) -> list[dict]:
+        tool, items = None, []
         try:
-            items = calendar_tool(self.cfg).items()
+            tool = calendar_tool(self.cfg)
+            # The page asks every second. A real CalDAV server (real-inbox mode) is asked at most once a minute,
+            # also when it fails.
+            cached = getattr(self, "_cal_cache", None)
+            if tool.remote and cached is not None and time.monotonic() - cached[0] < 60:
+                return cached[1]
+            items = tool.items()
         except Exception:
-            return []
+            items = []
         out = [{"uid": i.uid, "kind": i.kind, "title": i.title, "start": i.start.isoformat() if i.start else "",
                 "status": i.status} for i in items if i.uid.startswith("leash-")]
-        return sorted(out, key=lambda x: x["start"])[:12]
+        out = sorted(out, key=lambda x: x["start"])[:12]
+        if tool is not None and tool.remote:
+            self._cal_cache = (time.monotonic(), out)
+        return out
 
     def act(self, path: str) -> tuple[int, dict]:
         cfg = self.cfg

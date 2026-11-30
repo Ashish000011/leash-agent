@@ -3,12 +3,17 @@
 Uses only the standard library for HTTP and the `icalendar` package for the
 .ics format. All times are written in UTC; anything without a time zone is
 read as the owner's time zone.
+
+In real-inbox mode it can also use a calendar on a real CalDAV server (iCloud,
+Fastmail, Nextcloud): CalendarTool.from_url, https and a basic-auth login only.
 """
 from __future__ import annotations
 
 import base64
 import urllib.error
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -46,6 +51,13 @@ class CalendarError(Exception):
     pass
 
 
+CALENDAR_QUERY = """<?xml version="1.0" encoding="utf-8"?>
+<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <D:prop><C:calendar-data/></D:prop>
+  <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="{comp}">{time_range}</C:comp-filter></C:comp-filter></C:filter>
+</C:calendar-query>"""
+
+
 class CalendarTool:
     def __init__(self, host: str, port: int, user: str, tz: str, timeout: float = 10.0):
         self.base = f"http://{host}:{port}/{user}/calendar/"
@@ -53,6 +65,23 @@ class CalendarTool:
         self.tz = ZoneInfo(tz)
         self.timeout = timeout
         self._auth = "Basic " + base64.b64encode(f"{user}:sandbox".encode()).decode()
+        self.remote = False
+
+    @classmethod
+    def from_url(cls, url: str, user: str, password: str, tz: str, timeout: float = 20.0) -> "CalendarTool":
+        """A calendar on a real CalDAV server: the calendar collection's URL and a basic-auth login (usually an
+        app password). Basic auth sends the password with every request, so only https is accepted, except
+        for a server on this machine. Leash never creates or seeds a calendar here: it reads the busy time
+        and adds its own holds and follow-ups."""
+        parts = urllib.parse.urlsplit(url.strip())
+        local = (parts.hostname or "") in ("127.0.0.1", "localhost", "::1")
+        if parts.scheme != "https" and not (parts.scheme == "http" and local):
+            raise CalendarError("a remote CalDAV calendar must use an https:// URL")
+        tool = cls("127.0.0.1", 0, user, tz, timeout)
+        tool.base = tool.principal = url.strip() if url.strip().endswith("/") else url.strip() + "/"
+        tool._auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+        tool.remote = True
+        return tool
 
     # ---- HTTP --------------------------------------------------------------
     def _req(self, method: str, url: str, body: bytes | None = None, headers: dict | None = None) -> tuple[int, bytes]:
@@ -81,12 +110,33 @@ class CalendarTool:
 
     # ---- read --------------------------------------------------------------
     def items(self) -> list[CalItem]:
+        if self.remote:  # a real server: the standard query (a GET of the whole collection is Radicale's extra)
+            return self._query("VEVENT") + self._query("VTODO")
         status, body = self._req("GET", self.base)
         if status == 404:
             return []
         if status != 200:
             raise CalendarError(f"GET calendar failed: HTTP {status}")
         return self._parse(body)
+
+    def _query(self, comp: str, days_back: int = 31, days_ahead: int = 400) -> list[CalItem]:
+        """REPORT calendar-query (RFC 4791). Events only within a window around now, so a calendar with
+        years of history stays one small answer; the server expands repeating events into the window."""
+        time_range = ""
+        if comp == "VEVENT":
+            now = datetime.now(timezone.utc)
+            start, end = ((now + timedelta(days=d)).strftime("%Y%m%dT%H%M%SZ") for d in (-days_back, days_ahead))
+            time_range = f'<C:time-range start="{start}" end="{end}"/>'
+        body = CALENDAR_QUERY.format(comp=comp, time_range=time_range).encode("utf-8")
+        status, data = self._req("REPORT", self.base, body,
+                                 {"Depth": "1", "Content-Type": "application/xml; charset=utf-8"})
+        if status not in (200, 207):
+            raise CalendarError(f"REPORT {comp} failed: HTTP {status}")
+        out: list[CalItem] = []
+        for node in ET.fromstring(data).iter("{urn:ietf:params:xml:ns:caldav}calendar-data"):
+            if node.text and node.text.strip():
+                out += self._parse(node.text.encode("utf-8"))
+        return out
 
     def get(self, uid: str) -> CalItem | None:
         status, body = self._req("GET", self.base + f"{uid}.ics")

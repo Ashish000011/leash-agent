@@ -228,7 +228,8 @@ def account(monkeypatch):
     monkeypatch.setenv("LEASH_IMAP_USER", OWNER)
     monkeypatch.setenv("LEASH_IMAP_PASSWORD", SECRET)
     for name in ("LEASH_IMAP_PORT", "LEASH_REAL_SEND", "LEASH_REAL_SMTP_HOST", "LEASH_REAL_SMTP_PORT",
-                 "LEASH_REAL_SMTP_USER", "LEASH_REAL_SMTP_PASSWORD"):
+                 "LEASH_REAL_SMTP_USER", "LEASH_REAL_SMTP_PASSWORD", "LEASH_CALDAV_URL", "LEASH_CALDAV_USER",
+                 "LEASH_CALDAV_PASSWORD"):
         monkeypatch.delenv(name, raising=False)
     return a
 
@@ -550,6 +551,74 @@ def test_a_whole_real_inbox_run_in_drafts_mode(account, tmp_path, monkeypatch, c
     assert start["owner"] == OWNER and start["policy"]["send_domains"] == ["example.com"]
     assert verify(res.trace)[0]
     _no_secret_in(c, logs + [capsys.readouterr().out])
+
+
+# ---- a real CalDAV calendar (optional) ---------------------------------------------------------------
+def test_a_caldav_calendar_is_used_by_its_url_and_login(rcfg, account, tmp_path, monkeypatch):
+    """A local Radicale stands in for iCloud, Fastmail or Nextcloud: the remote client reads it with the
+    standard REPORT query (no GET of the whole collection) and writes Leash's holds to it."""
+    from leash.sandbox.calendar_server import RadicaleServer
+    from leash.sandbox.stack import calendar_tool, seed_calendar
+    from leash.scheduling import Scheduler, busy_blocks
+    from leash.tools.calendar import CalendarTool
+    port = _free_port()
+    server = RadicaleServer(tmp_path / "cal", "127.0.0.1", port, tmp_path / "radicale.log")
+    server.start()
+    try:
+        local = CalendarTool("127.0.0.1", port, "jordan", rcfg.timezone)
+        local.ensure_calendar()
+        seed_calendar(rcfg, local)  # four busy blocks, one of them repeating every weekday
+        local.put_todo("leash-todo-1", datetime.now(ZoneInfo(rcfg.timezone)) + timedelta(days=1), "Follow up")
+        assert calendar_tool(rcfg).remote is False  # not configured: the local sandbox calendar
+        monkeypatch.setenv("LEASH_CALDAV_URL", f"http://127.0.0.1:{port}/jordan/calendar")
+        monkeypatch.setenv("LEASH_CALDAV_USER", "jordan")
+        monkeypatch.setenv("LEASH_CALDAV_PASSWORD", SECRET)
+        cal = calendar_tool(rcfg)
+        assert cal.remote and cal.base == f"http://127.0.0.1:{port}/jordan/calendar/"
+        got = cal.items()
+        assert sorted(i.uid for i in got) == sorted(i.uid for i in local.items())
+        assert any(i.rrule for i in got) and any(i.kind == "VTODO" for i in got)
+        window = Scheduler(rcfg, Clock(rcfg.timezone)).window()
+        assert busy_blocks(got, window) == busy_blocks(local.items(), window)  # the same busy time
+        start = datetime.now(ZoneInfo(rcfg.timezone)).replace(microsecond=0) + timedelta(days=5)
+        cal.put_event("leash-hold-test", start, start + timedelta(minutes=30), "Sync (tentative)")
+        assert cal.get("leash-hold-test").start == start
+        rows = realmail.check_logins(rcfg)
+        assert (f"CalDAV login (http://127.0.0.1)", True, "logged in; calendar found") in rows
+        assert SECRET not in json.dumps(rows)
+    finally:
+        server.stop()
+
+
+def test_the_dashboard_asks_a_real_calendar_server_at_most_once_a_minute(rcfg, monkeypatch):
+    from leash.monitor import server
+    calls = []
+
+    class Remote:
+        remote = True
+
+        def items(self):
+            calls.append(1)
+            raise OSError("the calendar server is down")
+
+    monkeypatch.setattr(server, "calendar_tool", lambda c: Remote())
+    ns = SimpleNamespace(cfg=rcfg)
+    assert [Dashboard._calendar(ns) for _ in range(5)] == [[]] * 5  # the page polls every second
+    assert len(calls) == 1
+
+
+def test_a_remote_calendar_must_use_https(rcfg, account, monkeypatch):
+    from leash.tools.calendar import CalendarError, CalendarTool
+    with pytest.raises(CalendarError):
+        CalendarTool.from_url("http://caldav.example.com/dav/calendars/user/me/Default/", "me", SECRET, "UTC")
+    assert CalendarTool.from_url("https://caldav.example.com/dav/cal/", "me", SECRET, "UTC").remote  # no request
+    monkeypatch.setenv("LEASH_CALDAV_URL", "http://caldav.example.com/dav/cal/")
+    [problem] = RealSettings.from_env(rcfg).problems()
+    assert "LEASH_CALDAV_URL must start with https://" in problem
+    monkeypatch.setenv("LEASH_CALDAV_URL", "https://caldav.example.com/dav/calendars/user/me@example.com/Default/")
+    s = RealSettings.from_env(rcfg)
+    assert s.problems() == [] and s.caldav_where == "https://caldav.example.com"  # the account name is not shown
+    assert SECRET not in repr(s)
 
 
 # ---- the commands ------------------------------------------------------------------------------------

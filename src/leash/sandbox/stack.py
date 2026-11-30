@@ -14,6 +14,11 @@ from .mailserver import SandboxSMTP
 
 
 def calendar_tool(cfg: Config) -> CalendarTool:
+    if cfg.real:  # real-inbox mode can use a real CalDAV calendar (LEASH_CALDAV_URL); else the local one
+        from ..realmail import RealSettings
+        remote = RealSettings.from_env(cfg).calendar(cfg)
+        if remote is not None:
+            return remote
     return CalendarTool(cfg.host, cfg.port("caldav"), cfg.wld("sandbox.calendar_user", "jordan"), cfg.timezone)
 
 

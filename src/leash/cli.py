@@ -67,8 +67,11 @@ def cmd_up(args) -> int:
     if args.fresh:
         reset_runtime(cfg)
     # Real-inbox mode starts the local calendar only: no sandbox SMTP server, no sandbox personas, no demo mail.
-    stack = SandboxStack(cfg, log=print, personas=not args.no_personas and not cfg.real, smtp=not cfg.real)
-    stack.start(today=_clock(cfg, args.now).now().date() if args.now else None)
+    # With a real CalDAV calendar (LEASH_CALDAV_URL) it starts no sandbox server at all.
+    stack = None
+    if settings is None or not settings.caldav_url:
+        stack = SandboxStack(cfg, log=print, personas=not args.no_personas and not cfg.real, smtp=not cfg.real)
+        stack.start(today=_clock(cfg, args.now).now().date() if args.now else None)
     dash = None
     try:
         from .monitor.server import Dashboard
@@ -104,7 +107,8 @@ def cmd_up(args) -> int:
             poller.stop()
         if dash:
             dash.stop()
-        stack.stop()
+        if stack is not None:
+            stack.stop()
     return 0
 
 

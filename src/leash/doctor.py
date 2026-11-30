@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import socket
 import sys
 import tempfile
@@ -41,7 +42,9 @@ def doctor(cfg: Config, call_model: bool = True) -> int:
         running = bool(json.loads((cfg.paths.runtime / "supervisor.json").read_text(encoding="utf-8")).get("pid"))
     except (OSError, ValueError):
         pass
-    for name in ("caldav", "dashboard") if cfg.real else ("smtp", "caldav", "dashboard"):
+    # Real-inbox mode has no sandbox SMTP server, and no local calendar either when LEASH_CALDAV_URL is set.
+    local = ["dashboard"] if cfg.real and os.environ.get("LEASH_CALDAV_URL", "").strip() else ["caldav", "dashboard"]
+    for name in local if cfg.real else ["smtp", "caldav", "dashboard"]:
         port = cfg.port(name)
         free = _port_free(cfg.host, port)
         rows.append((f"port {port} ({name})", free or running,
