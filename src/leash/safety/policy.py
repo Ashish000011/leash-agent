@@ -8,7 +8,7 @@ Rules are checked in this order, and the first one that bites decides:
  1. kill switch engaged            -> deny
  2. scope not granted              -> deny
  3. message is hostile             -> deny everything except label/notify-owner
- 4. per-tool rules (recipients, rate limits, slot validity, DLP)
+ 4. per-tool rules (recipients, contacts-only mode if on, rate limits, slot validity, DLP)
  5. suspicious message + irreversible action -> approve
  6. risk budget ("leash length") exhausted   -> approve
 The model can't see or change any of this. It can only make the agent
@@ -43,12 +43,33 @@ class Policy:
         self.honeytokens = list(cfg.pol("dlp.honeytokens", []))
         self.url_hosts = list(cfg.pol("dlp.allowed_url_hosts", ["127.0.0.1", "localhost"]))
         self.secrets = cfg.secret_values()
+        # Who Leash may write to: "thread_sender" (today's behaviour) or "contacts" (opt in, see docs/recipients.md).
+        self.recipients_mode = str(cfg.pol("mail.recipients.mode", "thread_sender")).lower()
+        self.contact_addrs = {str(a).lower() for a in cfg.pol("mail.recipients.contacts", [])}
+        if cfg.pol("mail.recipients.include_world_contacts", True):
+            self.contact_addrs |= {str(c.get("email", "")).lower() for c in cfg.contacts}
+        self.contact_addrs.add(cfg.owner_email)
+        self.allow_written_before = bool(cfg.pol("mail.recipients.include_written_before", True))
+        self.written_before = lambda addr: False  # the runner swaps in a look-up of the addresses Leash has replied to
+
+    def contacts_block(self, addr: str) -> str:
+        """Why Leash may not write to (or act for) this address, or "" if it may. Always "" unless the owner
+        switched on the contacts-only mode in config/policy.toml."""
+        addr = (addr or "").lower()
+        if self.recipients_mode != "contacts" or addr in self.contact_addrs:
+            return ""
+        if self.allow_written_before and self.written_before(addr):
+            return ""
+        return f"{addr or 'this sender'} is not on the owner's contacts list, and the policy is set to contacts only"
 
     def summary(self) -> dict:
-        return {"granted_scopes": sorted(self.granted), "send_domains": self.send_domains,
-                "max_replies_per_run": self.max_per_run, "risk_budget": self.risk_budget,
-                "max_body_chars": self.max_body, "max_owner_body_chars": self.max_owner_body,
-                "undo_window_s": self.cfg.pol("mail.send.undo_window_seconds", 15)}
+        out = {"granted_scopes": sorted(self.granted), "send_domains": self.send_domains,
+               "max_replies_per_run": self.max_per_run, "risk_budget": self.risk_budget,
+               "max_body_chars": self.max_body, "max_owner_body_chars": self.max_owner_body,
+               "undo_window_s": self.cfg.pol("mail.send.undo_window_seconds", 15)}
+        if self.recipients_mode != "thread_sender":  # shown only when switched on, so default traces stay as they were
+            out["recipients_mode"] = self.recipients_mode
+        return out
 
     def _domain_ok(self, addr: str) -> bool:
         dom = addr.rsplit("@", 1)[-1].lower() if "@" in addr else ""
@@ -71,6 +92,8 @@ class Policy:
                 return Verdict("deny", "thread_sender_only", "replies may only go to the sender of the message being handled")
             if not self._domain_ok(to):
                 return Verdict("deny", "recipient_domain", f"{to} is outside the allowed sandbox domains")
+            if t == "mail.reply" and (why := self.contacts_block(to)):
+                return Verdict("deny", "contacts_only", why)
             text = f"{action.args.get('subject', '')}\n{action.args.get('body', '')}"
             if action.args.get("ics"):  # a calendar invite leaves with the reply: it is counted and scanned too
                 text += "\n" + action.args["ics"]
@@ -101,6 +124,9 @@ class Policy:
                     status, why = self.scheduler.evaluate(start, end, item.busy, ignore_thread=item.thread)
                     if status != "FREE":
                         return Verdict("deny", "confirm_unavailable", f"cannot confirm a slot that is {status}: {why}")
+
+        elif t in ("calendar.hold", "tasks.followup") and (why := self.contacts_block(item.ins.sender_addr)):
+            return Verdict("deny", "contacts_only", why)  # no holds or follow-ups for someone Leash may not answer
 
         elif t == "calendar.hold":
             start = datetime.fromisoformat(action.args["start"])

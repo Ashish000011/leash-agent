@@ -32,6 +32,18 @@ max_body_chars = 2500
 # to the owner, so they may be longer. Leash cuts a longer note to fit, and says so.
 max_owner_body_chars = 12000
 
+[mail.recipients]
+# Who Leash may write to, on top of the handle rule above.
+#   "thread_sender" = the sender of the message being handled (today's behaviour, the default)
+#   "contacts"      = only senders on the contacts list below. Mail from anyone else is held in
+#                     NeedsYou with the reason, and nobody is answered, booked or followed up.
+mode = "thread_sender"
+# Extra addresses allowed in "contacts" mode (the [[contacts]] in world.toml count too).
+contacts = []
+include_world_contacts = true
+# Also allow anyone Leash has already replied to.
+include_written_before = true
+
 [calendar.write]
 working_hours = ["09:00", "18:00"]
 working_days = [0, 1, 2, 3, 4]      # Monday..Friday
