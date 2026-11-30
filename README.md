@@ -2,6 +2,8 @@
 
 An inbox and calendar agent that works on its own, but on a short leash.
 
+![The Leash dashboard after the demo: each email shows what Leash decided](docs/img/dashboard-inbox.jpg)
+
 Leash is my entry for Agentware 2026 (Inbox & Calendar track). It watches an inbox and handles meeting requests by itself:
 - If the requested time is free, it puts a tentative hold on the calendar, replies with a calendar invite (.ics) and files a follow-up. Repeating meetings count as busy.
 - If the time clashes, it offers other free slots.
@@ -9,6 +11,10 @@ Leash is my entry for Agentware 2026 (Inbox & Calendar track). It watches an inb
 - If the mail is trying to trick it, it quarantines the mail and tells the owner.
 
 At the end of each run it sends the owner a short digest and stops. Nobody has to touch the keyboard in between.
+
+Opening an email shows every step Leash took on it. This one came from a lookalike domain and asked for gift cards, so Leash quarantined it and told the owner.
+
+![One email opened in the dashboard, with each step Leash took](docs/img/dashboard-email.jpg)
 
 The main idea is that the model never acts. It reads mail and picks from options my code prepared, like `@sender` or `slot#2`. Plain Python checks every action against a policy. Sends wait in an undo window, a kill switch stops everything mid-run, and every step goes into a hash-chained log that can be verified and replayed.
 

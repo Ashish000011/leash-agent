@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "leash-agent"
 version = "0.1.0"
-description = "Leash: an inbox & calendar agent you can walk away from. It books meetings from email on its own, inside a code-enforced safety layer."
+description = "Leash: an inbox and calendar agent on a short leash. It books meetings from email on its own, inside a code-enforced safety layer."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

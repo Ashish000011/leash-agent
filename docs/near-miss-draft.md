@@ -2,7 +2,7 @@
 
 *Draft for The Near Miss (Agentware 2026). Publish on X, LinkedIn or Dev.to and tag Hackathon Raptors before Dec 7, 18:00 UTC.*
 
-For Agentware 2026 I built **Leash**, an inbox and calendar agent you can walk away from. It reads new email, books meetings, replies to people and files follow-ups, all unattended. Because "unattended" is the scary part, most of the build went into the safety layer:
+For Agentware 2026 I built **Leash**, an inbox and calendar agent that works on its own, but on a short leash. It reads new email, books meetings, replies to people and files follow-ups, all unattended. Because "unattended" is the scary part, most of the build went into the safety layer:
 - an input firewall that strips hidden text;
 - a model that can only point at options our code built (it never types an email address);
 - a policy engine in code;

@@ -81,7 +81,7 @@ Use **Clipchamp** (it comes with Windows 11) or any free editor.
 ## Upload
 
 YouTube → Create → Upload video.
-- **Title:** Leash: an inbox & calendar agent you can walk away from (Agentware 2026)
+- **Title:** Leash: an inbox & calendar agent on a short leash (Agentware 2026)
 - **Description:** One unattended run on a local sandbox: Leash books meetings from email, quarantines a phishing attempt, negotiates a time, and stops mid-run when the kill switch is pressed. Model: openai/gpt-oss-120b on Groq's free tier. Code, traces and Trap Pack results: https://github.com/Ashish000011/leash-agent
 - **Visibility:** Unlisted. Copy the link for the submission form.
 
