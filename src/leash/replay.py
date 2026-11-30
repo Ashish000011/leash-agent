@@ -54,7 +54,11 @@ def replay(cfg: Config, trace: Path, port_offset: int = 200, keep: bool = False)
         print("no run.start record; nothing to replay")
         return 2
     inputs = [(r["step"], r["data"]["raw"]) for r in records if r["type"] == "input.raw"]
-    snapshot = next((r["data"]["events"] for r in records if r["type"] == "calendar.snapshot"), [])
+    snap = next((r["data"] for r in records if r["type"] == "calendar.snapshot"), {})
+    # Newer traces record the exact busy time the run worked from (repeating events expanded).
+    # Older traces have only the events, which were all single events then.
+    snapshot = snap.get("busy") if snap.get("busy") is not None else \
+        [ev for ev in snap.get("events", []) if ev.get("kind") == "VEVENT"]
     stop = next((r["data"] for r in records if r["type"] == "run.stop"), {})
     tmp = Path(tempfile.mkdtemp(prefix="leash-replay-"))
     rcfg = Config(root=cfg.paths.root, runtime=tmp, port_offset=port_offset)
@@ -62,9 +66,10 @@ def replay(cfg: Config, trace: Path, port_offset: int = 200, keep: bool = False)
     stack = SandboxStack(rcfg)
     stack.start(seed=False)
     try:
-        for ev in snapshot:
-            if ev.get("kind") == "VEVENT" and ev.get("start") and ev.get("end") and not ev["uid"].startswith("leash-"):
-                stack.calendar.put_event(ev["uid"], datetime.fromisoformat(ev["start"]), datetime.fromisoformat(ev["end"]),
+        for n, ev in enumerate(snapshot):
+            # Leash's own holds are left out: the replayed run makes them again.
+            if ev.get("start") and ev.get("end") and not ev["uid"].startswith("leash-"):
+                stack.calendar.put_event(f"busy-{n}", datetime.fromisoformat(ev["start"]), datetime.fromisoformat(ev["end"]),
                                          "busy (restored for replay)", status="CONFIRMED", private=True)
         store = MailStore(rcfg.paths.mail)
         for key, raw in inputs:

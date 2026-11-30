@@ -127,8 +127,13 @@ class Runner:
         status, stop_reason = "completed", "inbox empty: every new message was handled"
         try:
             snapshot = self.cal.items()
-            audit.write("calendar.snapshot", events=[{"uid": i.uid, "kind": i.kind, "start": i.start, "end": i.end,
-                                                      "private": i.private} for i in snapshot])
+            # `events` is what the calendar holds; `busy` is the busy time the scheduler works from,
+            # with repeating events expanded. Replay restores `busy`, so it sees exactly the same time.
+            audit.write("calendar.snapshot",
+                        events=[{"uid": i.uid, "kind": i.kind, "start": i.start, "end": i.end, "private": i.private,
+                                 **({"rrule": i.rrule} if i.rrule else {})} for i in snapshot],
+                        busy=[{"uid": b.uid, "start": b.start, "end": b.end}
+                              for b in busy_blocks(snapshot, self.scheduler.window())])
             if keys is None:
                 keys, own = self.mail.inbound_new(self.store.is_own)
                 if own:  # Leash's own digests and notes: left for the owner to read, never processed
@@ -206,7 +211,7 @@ class Runner:
 
             item = ItemCtx(key=key, ins=ins, brief=brief, trust=trust, thread=ins.in_reply_to or ins.message_id,
                            auto_submitted="automated_sender" in ins.sender_flags,
-                           busy=busy_blocks(self.cal.items()),
+                           busy=busy_blocks(self.cal.items(), self.scheduler.window()),
                            sender_tz=brief.proposed[0].tz if brief.proposed else "")
             prior = self.store.find_reply([ins.in_reply_to, *ins.references])
             if prior is not None and prior["to_addr"] == ins.sender_addr:
@@ -326,6 +331,13 @@ class Runner:
         verdict = self.policy.check(action, item, self.run)
         self.audit.write("policy.decision", "digest", action=action.describe(), verdict=asdict(verdict))
         self.executor.submit(action, verdict, item, self.run)
+        # The trace must never claim a digest that did not go out.
+        if verdict.decision == "deny":
+            self.audit.write("digest.refused", rule=verdict.rule, reason=verdict.reason)
+            return
+        if verdict.decision == "approve":
+            self.audit.write("digest.awaiting_approval", id=action.id, reason=verdict.reason)
+            return
         self.executor.drain(self.run_id)
         self.audit.write("digest.sent", to=self.cfg.owner_email, subject=subject)
 

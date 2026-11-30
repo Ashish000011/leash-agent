@@ -85,7 +85,7 @@ class Executor:
                 result = {"folder": args["folder"], "verified": True}
             elif type_ == "calendar.hold":
                 start, end = datetime.fromisoformat(args["start"]), datetime.fromisoformat(args["end"])
-                busy = busy_blocks(self.cal.items())  # re-check right before writing (time of check vs time of use)
+                busy = busy_blocks(self.cal.items(), self.scheduler.window())  # re-check right before writing (time of check vs time of use)
                 status, why = self.scheduler.evaluate(start, end, busy, ignore_thread=args.get("thread", ""))
                 if status != "FREE":
                     raise RuntimeError(f"slot became {status} before it could be held: {why}")

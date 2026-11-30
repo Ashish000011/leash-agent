@@ -41,4 +41,4 @@ Judges must run it without personal accounts. The **mail server** (aiosmtpd) and
 - **"Doesn't it ask a human too often?"** Normal mail runs fully unattended. A human is needed only for replies to suspicious or spoofed senders and when the risk budget runs out. The trace shows how often that happened.
 - **"What does it cost?"** $0. It uses Groq's free tier. The meter also shows the paid-tier equivalent (fractions of a cent per run). Mock and replay modes need no key at all.
 - **"How do you know the log wasn't edited?"** The hash chain. Run `leash audit verify <run>`.
-- **"What doesn't it handle?"** See "Known gaps" in SAFETY.md: second-order injection within allowed actions, PDFs not opened, English-centric heuristics, recurring events.
+- **"What doesn't it handle?"** See "Known gaps" in SAFETY.md: second-order injection within allowed actions, PDFs not opened, English-centric heuristics.

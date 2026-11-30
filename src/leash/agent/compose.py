@@ -144,6 +144,19 @@ def compose_reply(cfg: Config, item: "ItemCtx", template: str, slots: list[Slot]
     return msg
 
 
+def fit_for_owner(cfg: Config, subject: str, body: str) -> str:
+    """Cut a note to the owner so it fits the policy's size limit, and say that it was cut.
+
+    The policy refuses anything longer, and a refused digest or alert would leave the owner
+    knowing nothing. The policy counts the subject, a newline and the body; the 16 spare
+    characters cover the line ending the email library may add."""
+    limit = int(cfg.pol("mail.send.max_owner_body_chars", 12000)) - len(subject) - 1 - 16
+    if len(body) <= limit:
+        return body
+    note = "\n\n[Leash cut this note to fit its size limit. Every detail is in the run's trace.]"
+    return body[: max(0, limit - len(note))].rstrip() + note
+
+
 _DEFECTS_FOR_OWNER = ("text is not valid", "undecodable", "calendar", "body truncated")
 
 
@@ -177,6 +190,7 @@ def compose_owner_note(cfg: Config, item: "ItemCtx", note: str, run_id: str) -> 
             f"What Leash noticed:\n{noticed}\n\n"
             f"Firewall findings:\n{findings}\n\n"
             f"Nothing was sent to the sender about this. Links and addresses above are defanged on purpose.\n")
-    msg = _base(cfg, cfg.owner_email, f"[Leash] Needs you: {reply_subject(item.ins.subject)[4:][:100]}", run_id, "Leash")
-    msg.set_content(body)
+    subject = f"[Leash] Needs you: {reply_subject(item.ins.subject)[4:][:100]}"
+    msg = _base(cfg, cfg.owner_email, subject, run_id, "Leash")
+    msg.set_content(fit_for_owner(cfg, subject, body))
     return msg

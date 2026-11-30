@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from icalendar import Calendar, Event, Todo
+from icalendar import Calendar, Event, Todo, vRecur
 
 MKCALENDAR_BODY = b"""<?xml version="1.0" encoding="utf-8"?>
 <C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
@@ -35,6 +35,11 @@ class CalItem:
     transparent: bool
     private: bool
     leash_thread: str
+    # Repeating events. `scheduling.busy_blocks` expands them; nothing else needs to.
+    rrule: str = ""                         # RRULE text, one rule per line
+    rdates: tuple[datetime, ...] = ()       # extra occurrences (RDATE)
+    exdates: tuple[datetime, ...] = ()      # removed occurrences (EXDATE)
+    recurrence_id: datetime | None = None   # set on one moved or cancelled occurrence of a series
 
 
 class CalendarError(Exception):
@@ -129,20 +134,67 @@ class CalendarTool:
                 transparent=str(comp.get("transp", "OPAQUE")).upper() == "TRANSPARENT",
                 private=str(comp.get("class", "PUBLIC")).upper() in ("PRIVATE", "CONFIDENTIAL"),
                 leash_thread=str(comp.get("x-leash-thread", "")),
+                **self._recurrence(comp),
             ))
         return out
 
+    def _recurrence(self, comp) -> dict:
+        """RRULE, RDATE, EXDATE and RECURRENCE-ID of one component.
+
+        Anything that cannot be read is left out, and leaving it out only ever adds busy
+        time: an unreadable EXDATE removes nothing, an unreadable RECURRENCE-ID keeps the
+        original occurrence too, and an unreadable RRULE is treated as daily (see
+        `scheduling.occurrences`)."""
+        out: dict = {}
+        rules = comp.get("rrule")
+        rules = rules if isinstance(rules, list) else [rules] if rules is not None else []
+        texts = []
+        for r in rules:
+            try:
+                raw = r.to_ical()
+                texts.append(raw.decode() if isinstance(raw, bytes) else str(raw))
+            except Exception:
+                texts.append("UNREADABLE")  # scheduling.occurrences treats a rule it cannot read as daily
+        out["rrule"] = "\n".join(texts)
+        out["rdates"] = self._times(comp.get("rdate"))
+        out["exdates"] = self._times(comp.get("exdate"))
+        try:
+            out["recurrence_id"] = self._as_dt(comp.get("recurrence-id"))
+        except Exception:
+            out["recurrence_id"] = None
+        return out
+
+    def _times(self, prop) -> tuple[datetime, ...]:
+        """The values of RDATE or EXDATE: one property or several, each with one or more times."""
+        found = []
+        for p in (prop if isinstance(prop, list) else [prop] if prop is not None else []):
+            for v in getattr(p, "dts", []):
+                try:
+                    value = v.dt[0] if isinstance(v.dt, tuple) else v.dt  # an RDATE period: keep its start
+                    found.append(self._as_dt(value))
+                except Exception:
+                    continue
+        return tuple(x for x in found if x is not None)
+
     # ---- write -------------------------------------------------------------
     def put_event(self, uid: str, start: datetime, end: datetime, title: str, description: str = "",
-                  status: str = "TENTATIVE", private: bool = False, thread: str = "", create_only: bool = True) -> int:
+                  status: str = "TENTATIVE", private: bool = False, thread: str = "", create_only: bool = True,
+                  rrule: str = "") -> int:
         cal = Calendar()
         cal.add("prodid", "-//Leash//sandbox//EN")
         cal.add("version", "2.0")
         ev = Event()
         ev.add("uid", uid)
         ev.add("dtstamp", datetime.now(timezone.utc))
-        ev.add("dtstart", start.astimezone(timezone.utc))
-        ev.add("dtend", end.astimezone(timezone.utc))
+        if rrule:
+            # A repeating event is written in the owner's clock time with no zone, so it
+            # stays at the same time of day all year (a UTC time would move with daylight saving).
+            ev.add("dtstart", start.astimezone(self.tz).replace(tzinfo=None))
+            ev.add("dtend", end.astimezone(self.tz).replace(tzinfo=None))
+            ev.add("rrule", vRecur.from_ical(rrule))
+        else:
+            ev.add("dtstart", start.astimezone(timezone.utc))
+            ev.add("dtend", end.astimezone(timezone.utc))
         ev.add("summary", title)
         if description:
             ev.add("description", description)

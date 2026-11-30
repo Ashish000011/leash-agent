@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from leash.agent.compose import fit_for_owner
 from leash.agent.context import ItemCtx, RunState, resolve
 from leash.agent.planner import act
 from leash.clock import Clock
@@ -159,3 +160,20 @@ def test_kill_switch_denies_everything(env):
     item = _item(cfg)
     action, _ = resolve(act(type="mail.label", label="FYI"), item, cfg, clock, "r1")
     assert policy.check(action, item, RunState("r1")).rule == "kill_switch"
+
+
+def test_a_long_note_to_the_owner_is_allowed_and_cut_to_fit_but_a_long_reply_is_refused(env):
+    """A five-message digest once grew past the reply size limit and was refused, so the
+    owner got no digest. Notes to the owner have their own, larger limit and are cut to fit."""
+    cfg, clock, _, policy = env
+    item = _item(cfg)
+    note, _ = resolve(act(type="notify.owner", note="Needs a look."), item, cfg, clock, "r1")
+    note.args["body"] += "x" * 4000  # longer than any reply may be
+    assert policy.check(note, item, RunState("r1")).decision == "allow"
+    reply, _ = resolve(act(type="mail.reply", to="@sender", template="clarify"), item, cfg, clock, "r1")
+    reply.args["body"] += "x" * 4000
+    assert policy.check(reply, item, RunState("r1")).rule == "size"
+    subject, body = "[Leash] Digest: 40 handled, 40 need you", "one line of findings\n" * 3000
+    cut = fit_for_owner(cfg, subject, body)
+    assert len(subject) + 1 + len(cut) <= cfg.pol("mail.send.max_owner_body_chars")
+    assert cut.endswith("Every detail is in the run's trace.]")

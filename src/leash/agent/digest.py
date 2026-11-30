@@ -4,7 +4,7 @@ from __future__ import annotations
 from ..config import Config
 from ..models import Outcome
 from ..safety.firewall import defang
-from .compose import strip_codes
+from .compose import fit_for_owner, strip_codes
 
 GROUPS = [
     ("book", "Booked (tentative hold + confirmation)"),
@@ -56,4 +56,4 @@ def build_digest(cfg: Config, run_id: str, outcomes: list[Outcome], awaiting: li
     lines.append("Text from senders above is summarised by a model and defanged; treat it as untrusted.")
     need_you = len(awaiting) + sum(1 for o in outcomes if needs_you(o))
     subject = f"[Leash] Digest: {len(outcomes)} handled, {need_you} need you"
-    return subject, "\n".join(lines)
+    return subject, fit_for_owner(cfg, subject, "\n".join(lines))

@@ -126,7 +126,7 @@ trap-pack/        Agentware 2026 Trap Pack (CC BY 4.0), the hostile inputs
 ## Honest limits
 
 - It does one job: meeting requests by email. Everything else is filed and summarised, not acted on.
-- PDFs and images are listed but not opened, and recurring events are not expanded when finding free time.
+- PDFs and images are listed but not opened.
 - Injection detection is partly pattern-based and English-centric. The real protection is structural (handles, templates, policy), and the gaps are listed in [SAFETY.md](SAFETY.md#known-gaps-honest-list).
 - On Groq's free tier, a run is paced by the 8,000 tokens-per-minute limit.
 

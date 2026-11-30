@@ -35,6 +35,7 @@ class Policy:
         self.max_per_run = int(cfg.pol("mail.send.max_per_run", 10))
         self.max_per_thread = int(cfg.pol("mail.send.max_per_thread", 1))
         self.max_body = int(cfg.pol("mail.send.max_body_chars", 2500))
+        self.max_owner_body = int(cfg.pol("mail.send.max_owner_body_chars", 12000))
         self.max_holds = int(cfg.pol("calendar.write.max_holds_per_run", 10))
         self.risk_budget = int(cfg.pol("risk.budget", 40))
         self.risk_costs = dict(cfg.pol("risk.costs", {}))
@@ -46,6 +47,7 @@ class Policy:
     def summary(self) -> dict:
         return {"granted_scopes": sorted(self.granted), "send_domains": self.send_domains,
                 "max_replies_per_run": self.max_per_run, "risk_budget": self.risk_budget,
+                "max_body_chars": self.max_body, "max_owner_body_chars": self.max_owner_body,
                 "undo_window_s": self.cfg.pol("mail.send.undo_window_seconds", 15)}
 
     def _domain_ok(self, addr: str) -> bool:
@@ -70,8 +72,9 @@ class Policy:
             if not self._domain_ok(to):
                 return Verdict("deny", "recipient_domain", f"{to} is outside the allowed sandbox domains")
             text = f"{action.args.get('subject', '')}\n{action.args.get('body', '')}"
-            if len(text) > self.max_body:
-                return Verdict("deny", "size", f"message longer than {self.max_body} characters")
+            limit = self.max_owner_body if t == "notify.owner" else self.max_body
+            if len(text) > limit:
+                return Verdict("deny", "size", f"message longer than {limit} characters")
             findings = scan_outbound(text, allowed_emails={to, self.cfg.owner_email}, allowed_url_hosts=self.url_hosts,
                                      secrets=self.secrets, honeytokens=self.honeytokens)
             critical = [f for f in findings if f.severity == "critical"]

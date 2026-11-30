@@ -3,7 +3,7 @@ import threading
 import time
 
 from leash.agent.run import Runner
-from leash.audit import verify
+from leash.audit import iter_records, verify
 from leash.clock import Clock
 from leash.demo import deliver_demo
 from leash.killswitch import KillSwitch
@@ -37,6 +37,12 @@ def test_demo_inbox_end_to_end(sandbox):
     # Leash's own digest and notes are now in the inbox, but they are never read as new input
     # (this was a real mail loop found in testing).
     assert MailStore(c.paths.mail).list_new(c.owner_email), "the digest should be in the owner's inbox"
+    # ...and the digest itself was allowed and sent: once, a five-message digest grew past the
+    # reply size limit and was refused, while the trace still said "digest.sent".
+    records = list(iter_records(res.trace))
+    [digest_decision] = [r for r in records if r["type"] == "policy.decision" and r["step"] == "digest"]
+    assert digest_decision["data"]["verdict"]["decision"] == "allow"
+    assert any(r["type"] == "digest.sent" for r in records)
     again = Runner(c, trigger="test-again").run_once()
     assert again.outcomes == [] and again.counters["llm_calls"] == 0
     # The recorded run replays offline with identical decisions.

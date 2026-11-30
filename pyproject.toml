@@ -13,6 +13,7 @@ dependencies = [
   "aiosmtpd>=1.4",    # sandbox SMTP server (the agent's mail can never leave the machine)
   "radicale>=3.2",    # sandbox CalDAV calendar server
   "icalendar>=6.0",   # read/write .ics calendar data
+  "python-dateutil>=2.8",  # expand repeating calendar events (RRULE); icalendar needs it too
   "tzdata>=2024.1",   # time-zone database (Windows has none built in)
 ]
 

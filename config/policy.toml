@@ -28,6 +28,9 @@ max_per_thread = 1
 # switch (or `leash cancel <id>`) cancels anything still waiting.
 undo_window_seconds = 15
 max_body_chars = 2500
+# Notes to the owner (alerts and the end-of-run digest) are built by code and can only go
+# to the owner, so they may be longer. Leash cuts a longer note to fit, and says so.
+max_owner_body_chars = 12000
 
 [calendar.write]
 working_hours = ["09:00", "18:00"]

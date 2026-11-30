@@ -31,8 +31,8 @@ Leash is built on one rule: **the model points, the code acts.** Models read and
 | **Undo window.** Sends wait in a database queue: at least 15 s, and never before the run has read all its new mail. Until then `leash cancel <id>` or KILL cancels them | `agent/executor.py: submit, drain` | `test_kill_during_undo_window_sends_nothing` |
 | **Human approval gate.** "Approve" actions never run until `leash approve <id>` or the dashboard button; the policy is re-checked at execution | `executor.py`, `cli.py: cmd_decide` | dashboard + CLI |
 | **Risk budget ("leash length").** Each action spends points (reply 4, hold 2, follow-up 1, ×3 if the input was suspicious); past 40, everything needs a human | `policy.py` rule 6 | `test_risk_budget_asks_a_human_when_exhausted` |
-| **Rate limits.** 1 reply per thread per run, 10 replies and 10 holds per run | `policy.py` | `test_one_reply_per_thread_per_run` |
-| **Calendar safety.** Holds only in free working-hours slots with notice; re-checked right before writing (time of check vs time of use); never overwrite (`If-None-Match: *`); only Leash-owned UIDs | `scheduling.py`, `executor.py`, `tools/calendar.py` | `test_hold_outside_working_hours_is_denied` |
+| **Rate and size limits.** 1 reply per thread per run, 10 replies and 10 holds per run. A reply is at most 2,500 characters. A note to the owner (alert or digest) is at most 12,000, and Leash cuts a longer one to fit rather than lose it | `policy.py`, `compose.py: fit_for_owner` | `test_one_reply_per_thread_per_run`, `test_a_long_note_to_the_owner_is_allowed_and_cut_to_fit_but_a_long_reply_is_refused` |
+| **Calendar safety.** Holds only in free working-hours slots with notice; re-checked right before writing (time of check vs time of use); never overwrite (`If-None-Match: *`); only Leash-owned UIDs. Repeating events count as busy every time they happen (RRULE with UNTIL or COUNT, RDATE, EXDATE, a moved or cancelled single occurrence), at the same clock time across daylight saving. A rule Leash cannot read counts as daily: too much busy time is safer than a double booking | `scheduling.py: busy_blocks, occurrences`, `executor.py`, `tools/calendar.py` | `test_hold_outside_working_hours_is_denied`, `test_recurring.py` |
 | **DLP + honeytokens.** Outbound text is scanned for real secrets from `.env`, key-shaped strings and planted honeytokens (a fake dial-in PIN in a private calendar event). A hit blocks the message **and fires the kill switch** | `safety/dlp.py`, `policy.py` (`dlp_tripwire`) | `test_honeytoken_in_outbound_mail_fires_the_kill_switch` |
 | **Egress allowlist.** The only outbound network call is to the configured model API host; there is no web-fetch tool | `llm/openai_compat.py: _post` | code review |
 | **Idempotency.** Each action has a unique key (`reply:<msg>`, `hold:<thread>`), so a crash and re-run can never double-send or double-book | `store.py` (UNIQUE `idem`) | `action.duplicate` records |
@@ -82,7 +82,9 @@ The prompts ask the reader to report injected instructions and the planner to qu
 - exceed the limits;
 - outlive the kill switch.
 
-## A failure we found and fixed (kept on the record)
+## Failures we found and fixed (kept on the record)
+
+### Leash read its own digest
 
 While testing the live demo, Leash read **its own digest**. The digest and the owner notes are emails to the owner, and they landed in the same inbox the supervisor watches. Each one triggered a new run, which handled Leash's own message and sent a new digest ("Needs you: Needs you: …"). About 25 mock runs went by before we stopped it with the kill switch. With a paid model and no budget that is a money pit; with a real mailbox it is spam to yourself.
 
@@ -92,6 +94,21 @@ The fix has three layers:
 3. A trigger loop guard pauses runs if more than 6 start within 2 minutes.
 
 The regression test asserts that a second run right after a digest makes zero model calls.
+
+### The digest that never arrived
+
+The Trap Pack fixes made the digest list each message's findings. With the five-message demo inbox, the
+digest grew to 2,884 characters. That was past the 2,500-character limit meant for replies to senders, so
+the policy refused to send it, and the trace still said `digest.sent`. The Trap Pack runs missed it,
+because each of them handled one message. Replaying a recorded real run with the new code caught it: 13 of
+14 decisions matched, and the 14th was the refused digest.
+
+The fix:
+- Notes to the owner have their own limit, 12,000 characters. Leash cuts a longer note to fit and says so.
+- The trace writes `digest.refused` instead of `digest.sent` when the policy refuses a digest.
+- The end-to-end test now checks that the digest was allowed and sent, not only that the owner has mail.
+
+After the fix, replaying all three recorded real runs gives 14/14, 5/5 and 8/8 identical decisions.
 
 ## What the blind Trap Pack run found (kept on the record)
 
@@ -118,6 +135,5 @@ hidden by a `<style>` rule. The first and the last were fixed after that run. Th
 - **Money checks cover two shapes:** "label ..... amount" bill lines and CSV exports with a TOTAL row. Prices in HTML tables are left to the model, which missed one in the blind run and found it in the second run.
 - **Implausible dates in data are left to the model.** A paper dated 2031 in a reading list was missed in both Trap Pack runs. Code checks only calendar dates: weekday against date, and the date, times and time zone of an invite.
 - **Not opened:** binary attachments (PDF, images). They are listed, never parsed.
-- **Not expanded:** recurring events (RRULE) in the busy calculation.
 - **Local trust boundary.** The kill latch, the database and the traces are files. They protect against the agent, not against someone with full access to the machine (who could also edit the code).
 - **Time zones.** A time without a zone is read as the owner's zone; it is flagged as ambiguous only when the sender's Date header shows a different offset.

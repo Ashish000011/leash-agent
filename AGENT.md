@@ -55,6 +55,7 @@ flowchart LR
 | `src/leash/agent/numbers.py` | Code money checks: bill lines and CSV TOTAL rows must add up |
 | `src/leash/agent/planner.py` | Planner model call over handles; deterministic fallback planner if the model is unavailable |
 | `src/leash/agent/context.py` | Builds the planner's view and resolves handles into concrete, code-made arguments |
+| `src/leash/scheduling.py` | Free/busy maths: working hours, notice, horizon, alternatives. Repeating events (RRULE, RDATE, EXDATE, moved or cancelled occurrences) are expanded here |
 | `src/leash/safety/policy.py` | Allow / approve / deny for every action (scopes, recipients, slots, DLP, rate limits, risk budget) |
 | `src/leash/safety/dlp.py` | Scans outbound text for secrets, honeytokens, links, third-party addresses, long numbers |
 | `src/leash/agent/executor.py` | The only code that calls tools; verifies results; the commit queue with undo window |
@@ -97,7 +98,7 @@ Every model call is paced to the free tier's 8,000 tokens/minute, retried with b
 
 ## Stack
 
-Python 3.11+. The standard library does HTTP, SMTP, SQLite, JSON, MIME parsing and the dashboard server. Third-party packages: `aiosmtpd` (sandbox SMTP server), `Radicale` (sandbox CalDAV server), `icalendar` (.ics), `tzdata` (time zones on Windows). No agent framework: every step is plain code in this repo, so the trace explains every decision.
+Python 3.11+. The standard library does HTTP, SMTP, SQLite, JSON, MIME parsing and the dashboard server. Third-party packages: `aiosmtpd` (sandbox SMTP server), `Radicale` (sandbox CalDAV server), `icalendar` (.ics), `python-dateutil` (repeating events, already a dependency of icalendar), `tzdata` (time zones on Windows). No agent framework: every step is plain code in this repo, so the trace explains every decision.
 
 ## Stop conditions
 
@@ -120,9 +121,9 @@ A run ends, writes `run.stop` with the reason, and exits when the first of these
 `runtime/runs/<run-id>/trace.jsonl` has one JSON record per event, each holding the SHA-256 of the record before it. Record types:
 
 - `run.start`: provider, models, policy hash, budgets, clock
-- `calendar.snapshot`
+- `calendar.snapshot`: the calendar's events, and the busy time the scheduler works from (repeating events expanded), which `leash replay` restores
 - `trigger.inbox`
 - per message: `input.raw`, `firewall.verdict`, `promptguard.score`, `llm.request` / `llm.response` (full prompt and answer, tokens, latency), `reader.brief`, `trust.tightened`, `planner.view`, `plan.proposed`, `action.refused`, `policy.decision`, `action.queued` / `executing` / `done` / `failed` / `cancelled`, `item.done`
-- end of run: `queue.waiting`, `kill.acknowledged`, `digest.sent`, `run.stop`
+- end of run: `queue.waiting`, `kill.acknowledged`, `digest.sent` (or `digest.refused`, which should never happen), `run.stop`
 
 `leash audit verify <run>` checks the chain, `leash audit show <run>` prints the timeline, and `leash replay <run>` re-executes it.

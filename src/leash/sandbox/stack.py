@@ -24,15 +24,19 @@ def seed_calendar(cfg: Config, cal: CalendarTool, today: date | None = None) -> 
     count = 0
     for i, ev in enumerate(cfg.world.get("seed_events", [])):
         hh, mm = (int(x) for x in ev["start"].split(":"))
+        length = timedelta(minutes=int(ev["minutes"]))
         if ev.get("every_weekday"):
-            days = [today + timedelta(days=d) for d in range(0, 21) if (today + timedelta(days=d)).weekday() < 5]
-        else:
-            days = [today + timedelta(days=int(ev.get("days_from_today", 0)))]
-        for d in days:
+            # One repeating event (RRULE), the way a real calendar stores it; scheduling expands it.
+            d = next(today + timedelta(days=n) for n in range(7) if (today + timedelta(days=n)).weekday() < 5)
             start = datetime(d.year, d.month, d.day, hh, mm, tzinfo=tz)
-            end = start + timedelta(minutes=int(ev["minutes"]))
-            cal.put_event(f"seed-{i}-{d.isoformat()}", start, end, ev["title"], status="CONFIRMED", private=True)
-            count += 1
+            cal.put_event(f"seed-{i}", start, start + length, ev["title"], status="CONFIRMED", private=True,
+                          rrule="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")
+        else:
+            d = today + timedelta(days=int(ev.get("days_from_today", 0)))
+            start = datetime(d.year, d.month, d.day, hh, mm, tzinfo=tz)
+            cal.put_event(f"seed-{i}-{d.isoformat()}", start, start + length, ev["title"], status="CONFIRMED",
+                          private=True)
+        count += 1
     return count
 
 
