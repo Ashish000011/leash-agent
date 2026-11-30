@@ -1,4 +1,4 @@
-"""Model access. `make_llm` picks Groq, Gemini, the offline mock, or a replay."""
+"""Model access. `make_llm` picks Groq, Gemini, the offline mock, the hijacked red-team model, or a replay."""
 from __future__ import annotations
 
 import os
@@ -32,6 +32,9 @@ def make_llm(cfg: Config, ks: KillSwitch, audit: AuditLog, meter: Meter, clock: 
     p = resolve_provider(cfg, provider)
     if p == "mock":
         return MockLLM(audit, meter, clock, cfg)
+    if p == "hostile":  # red team only: a model that obeys every injection (see llm/hostile.py)
+        from .hostile import HostileLLM
+        return HostileLLM(audit, meter, clock, cfg)
     sec = cfg.agt(f"llm.{p}")
     if not sec:
         raise SystemExit(f"Unknown LLM provider {p!r}. Use groq, gemini or mock.")

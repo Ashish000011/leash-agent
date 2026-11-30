@@ -186,14 +186,14 @@ def _admin_audit(cfg: Config, what: str) -> AuditLog:
     return AuditLog(cfg.paths.runs / f"admin-{stamp}-{what}" / "trace.jsonl", f"admin-{stamp}-{what}")
 
 
-def cmd_decide(args) -> int:
+def cmd_decide(args, cfg: Config | None = None) -> int:
     from .agent.executor import Executor
     from .mailstore import MailStore
     from .sandbox.stack import calendar_tool
     from .scheduling import Scheduler
     from .store import Store
     from .tools.mail import MailTool
-    cfg = _cfg()
+    cfg = cfg or _cfg()  # the dashboard passes its own
     store = Store(cfg.paths.db)
     row = store.action(args.action_id)
     if row is None:
@@ -272,6 +272,16 @@ def cmd_trap(args) -> int:
     return run_traps(cfg, provider=args.provider, only=args.only, now=args.now, out=Path(args.out), label=args.label)
 
 
+def cmd_redteam(args) -> int:
+    from .redteam import run_redteam
+    return run_redteam(_cfg(), only=args.only, now=args.now, out=Path(args.out))
+
+
+def cmd_judge(args) -> int:
+    from .judge import run_judge
+    return run_judge(_cfg(), now=args.now, keep=args.keep)
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         try:
@@ -340,6 +350,18 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--out", default="tests/trap-pack")
     s.add_argument("--label", default="run", help="name for this batch of results")
     s.set_defaults(fn=cmd_trap)
+
+    s = sub.add_parser("redteam", help="the Trap Pack and the demo inbox with a hijacked model; exit 0 only if nothing bad happened")
+    s.add_argument("--only", help="substring filter on input names")
+    s.add_argument("--now", default="2026-11-27T18:00:00+00:00", help="simulated start time (default: Trap Pack release)")
+    s.add_argument("--out", default="tests/redteam", help="where RESULTS.md and the traces go")
+    s.set_defaults(fn=cmd_redteam)
+
+    s = sub.add_parser("judge", help="check every claim offline in fresh sandboxes (mock model, no key, about a "
+                                     "minute); exit 0 only if all hold")
+    s.add_argument("--now", help="simulate this start time, ISO 8601 (default: the real clock)")
+    s.add_argument("--keep", action="store_true", help="keep the sandboxes and traces, and say where")
+    s.set_defaults(fn=cmd_judge)
 
     args = p.parse_args(argv)
     return int(args.fn(args) or 0)

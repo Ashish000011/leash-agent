@@ -9,7 +9,10 @@ How it works:
 3. Queued irreversible actions are cancelled, not finished.
 4. The supervisor watches the same file and force-terminates the worker
    process if it has not exited within the grace period.
-The latch stays engaged until a human runs `leash rearm`.
+The latch stays engaged until a human runs `leash rearm` (or presses Re-arm).
+A run that has seen the kill stays killed. The supervisor and the dashboard
+outlive a run, so they use engaged_now(): it follows the file, and a re-arm
+made through any other KillSwitch or process releases them.
 """
 from __future__ import annotations
 
@@ -54,6 +57,16 @@ class KillSwitch:
         if self.kill_file.exists():
             self._event.set()
             return True
+        return False
+
+    def engaged_now(self) -> bool:
+        """For watchers that outlive a run (supervisor, dashboard): the KILL file decides, both ways.
+        A re-arm usually comes from another KillSwitch (the dashboard's, or `leash rearm` in another
+        process) and only the file shows it, so a latch left set here is dropped. Runs keep engaged()."""
+        if self.kill_file.exists():
+            self._event.set()
+            return True
+        self._event.clear()
         return False
 
     def info(self) -> dict | None:

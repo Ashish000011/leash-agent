@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS actions (
   status TEXT, verdict TEXT, rule TEXT, reason TEXT, risk INTEGER, idem TEXT UNIQUE,
   created_at TEXT, execute_after TEXT, done_at TEXT, result TEXT
 );
+CREATE TABLE IF NOT EXISTS returned (
+  key TEXT PRIMARY KEY, count INTEGER, runs TEXT, updated_at TEXT
+);
 """
 
 PENDING = ("queued", "awaiting_approval", "approved")
@@ -76,7 +79,28 @@ class Store:
         cols = ", ".join(f"{k}=?" for k in fields)
         self.x(f"UPDATE runs SET {cols} WHERE id=?", *fields.values(), run_id)
 
+    def run_close_if_open(self, run_id: str, status: str, reason: str) -> bool:
+        """Close a run its worker never closed (force-stopped, crashed). True if it was still open."""
+        return self.x("UPDATE runs SET status=?, stop_reason=?, ended_at=? WHERE id=? AND status='running'",
+                      status, reason, utcnow(), run_id) > 0
+
+    def open_runs(self, since: str) -> list[sqlite3.Row]:
+        """Runs still marked running that started after `since` (UTC ISO time). Older ones are dead."""
+        return self.q("SELECT id, started_at FROM runs WHERE status='running' AND started_at > ?", since)
+
     # ---- messages ----------------------------------------------------------
+    def message_known(self, key: str) -> bool:
+        return bool(self.q("SELECT 1 FROM messages WHERE key=?", key))
+
+    def note_returned(self, key: str, run_id: str) -> int:
+        """Count one more hand-back of a message whose run died mid-message. Returns the new count."""
+        rows = self.q("SELECT count, runs FROM returned WHERE key=?", key)
+        count = (rows[0]["count"] if rows else 0) + 1
+        runs = [*json.loads(rows[0]["runs"]), run_id] if rows else [run_id]
+        self.x("INSERT OR REPLACE INTO returned(key, count, runs, updated_at) VALUES (?,?,?,?)",
+               key, count, json.dumps(runs), utcnow())
+        return count
+
     def message_upsert(self, key: str, **fields: Any) -> None:
         fields["updated_at"] = utcnow()
         existing = self.q("SELECT key FROM messages WHERE key=?", key)

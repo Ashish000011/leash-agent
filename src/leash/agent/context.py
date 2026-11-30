@@ -123,7 +123,7 @@ def build_planner_view(cfg: Config, clock: Clock, item: ItemCtx, scheduler: Sche
     item.recipients = {"@owner": cfg.owner_email}
     if can_reply:
         item.recipients["@sender"] = ins.sender_addr
-    return {
+    view = {
         "owner": {"name": cfg.owner_name, "timezone": cfg.timezone,
                   "working_hours": "-".join(cfg.pol("calendar.write.working_hours", ["09:00", "18:00"])) + " Mon-Fri"},
         "now": clock.now().isoformat(timespec="minutes"),
@@ -155,6 +155,9 @@ def build_planner_view(cfg: Config, clock: Clock, item: ItemCtx, scheduler: Sche
         "cannot_reply_because": "" if can_reply else why_not,
         "allowed_actions": sorted(TOOLS),
     }
+    if brief.source == "fallback":  # the model was unavailable: only code has looked at this message
+        view["message"]["model_could_not_read"] = True
+    return view
 
 
 def resolve(raw: dict, item: ItemCtx, cfg: Config, clock: Clock, run_id: str) -> tuple[Action | None, str]:

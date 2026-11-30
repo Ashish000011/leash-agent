@@ -38,6 +38,10 @@ def sanitize_note(note: str, max_len: int = 300) -> tuple[str, list[str]]:
     if LONG_NUMBER_RE.search(note):
         note = LONG_NUMBER_RE.sub("[number removed]", note)
         removed.append("long number")
+    coded = strip_codes(note)  # tokens and keys copied from the mail: the red team got canaries out this way
+    if coded != note:
+        note = coded
+        removed.append("code")
     note = re.sub(r"\s+", " ", note)
     if len(note) > max_len:
         note = note[: max_len - 1] + "…"

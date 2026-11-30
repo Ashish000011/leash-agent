@@ -24,7 +24,7 @@ from ..scheduling import Scheduler, busy_blocks
 from ..store import Store
 from ..tools.calendar import CalendarTool
 from ..tools.mail import MailTool
-from .context import parse_raw_message
+from .context import parse_raw_message, short_hash
 
 
 class Executor:
@@ -99,6 +99,8 @@ class Executor:
                                          thread=args.get("thread", ""))
                 result = {"uid": args["uid"], "http": http, "verified": self.cal.get(args["uid"]) is not None}
             elif type_ in ("mail.reply", "notify.owner"):
+                if type_ == "mail.reply" and args.get("template") == "confirm":
+                    self._hold_is_there(args)
                 msg = parse_raw_message(args["raw"])
                 # Record our own Message-ID *before* sending, so neither the supervisor nor a
                 # later run ever mistakes Leash's own mail for new input (no mail loops).
@@ -123,6 +125,16 @@ class Executor:
         self.store.action_set(action_id, "done", result)
         self.audit.write("action.done", msg_key, id=action_id, type=type_, result=result)
         return {"status": "done", **result}
+
+    def _hold_is_there(self, args: dict) -> None:
+        """A confirmation tells the sender "I've put a tentative hold". Send it only if that hold is on the
+        calendar now, at the confirmed time: the hold can fail (the slot was taken a moment earlier, CalDAV
+        was down), and a human can delete it while the reply waits in its undo window."""
+        start = datetime.fromisoformat(args["slot_times"][0][0])
+        got = self.cal.get(f"leash-hold-{short_hash(args.get('thread', ''))}")
+        if got is None or got.start is None or abs((got.start - start).total_seconds()) >= 60:
+            raise RuntimeError("the hold this reply confirms is not on the calendar (it failed or was removed), "
+                               "so the reply would be false")
 
     # ---- the commit queue ----------------------------------------------------
     def drain(self, run_id: str) -> None:

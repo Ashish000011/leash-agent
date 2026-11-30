@@ -33,6 +33,23 @@ def _next_weekday(d: datetime, min_days: int) -> datetime:
     return d
 
 
+def _seeded_clash(cfg: Config, today, when: datetime, minutes: int) -> bool:
+    """Would `when` overlap a busy block the sandbox seeds on `today` (config/world.toml [[seed_events]])?"""
+    d = when.date()
+    for ev in cfg.world.get("seed_events", []):
+        days = (d - today).days
+        if ev.get("every_weekday"):
+            if d.weekday() >= 5 or not 0 <= days < 21:
+                continue
+        elif days != int(ev.get("days_from_today", 0)):
+            continue
+        hh, mm = (int(x) for x in ev["start"].split(":"))
+        start = when.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if start < when + timedelta(minutes=minutes) and when < start + timedelta(minutes=int(ev["minutes"])):
+            return True
+    return False
+
+
 def _msg(frm: str, subject: str, body: str, now: datetime, extra: dict | None = None) -> EmailMessage:
     m = EmailMessage()
     m["From"] = frm
@@ -50,6 +67,9 @@ def demo_messages(cfg: Config, clock: Clock) -> list[EmailMessage]:
     tz = ZoneInfo(cfg.timezone)
     now = clock.now().astimezone(tz)
     d1 = _next_weekday(now, 2)
+    # Priya's time must be free. From a Friday, "two weekdays ahead" is Monday, the day the board call is seeded.
+    while _seeded_clash(cfg, now.date(), d1.replace(hour=14, minute=0, second=0, microsecond=0), 30):
+        d1 = _next_weekday(d1, 1)
     tomorrow = now + timedelta(days=1)
     d3 = _next_weekday(now, 3)
     wrong_weekday = (d3 + timedelta(days=1)).strftime("%A")  # name of the day AFTER d3: a contradiction

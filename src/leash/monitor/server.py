@@ -72,7 +72,7 @@ class Dashboard:
     def state(self) -> dict:
         cfg = self.cfg
         out: dict = {"token": self.token, "owner": cfg.owner_email, "now": time.time()}
-        out["kill"] = self.ks.info() if self.ks.engaged() else None
+        out["kill"] = self.ks.info() if self.ks.engaged_now() else None  # follows the file: `leash rearm` counts too
         try:
             out["supervisor"] = json.loads((cfg.paths.runtime / "supervisor.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -145,9 +145,14 @@ class Dashboard:
             return 200, {"ok": True}
         parts = path.strip("/").split("/")
         if len(parts) == 3 and parts[1] in ("approve", "deny", "cancel"):
-            from ..cli import main as cli_main
+            from types import SimpleNamespace
+
+            from ..cli import cmd_decide
             with self._lock:
-                code = cli_main([parts[1], parts[2]])
+                try:  # this dashboard's own config, not the default one
+                    code = cmd_decide(SimpleNamespace(cmd=parts[1], action_id=parts[2]), cfg)
+                except SystemExit as e:  # already decided, or the switch is engaged: answer, don't drop the request
+                    return 409, {"ok": False, "error": str(e)}
             return (200 if code == 0 else 409), {"ok": code == 0}
         return 404, {"error": "unknown action"}
 
@@ -168,7 +173,19 @@ def _handler(dash: Dashboard):
             self.end_headers()
             self.wfile.write(body)
 
+        def _host_ok(self) -> bool:
+            """Only this machine's names. A web page that points its own host name at 127.0.0.1 (DNS
+            rebinding) counts as same-origin to the browser and could otherwise read /api/state, token included."""
+            try:
+                host = (urlparse("//" + (self.headers.get("Host") or "")).hostname or "").lower()
+            except ValueError:  # e.g. "[::1" is not a host name at all
+                return False
+            return host in ("127.0.0.1", "localhost", "::1", dash.cfg.host.lower())
+
         def do_GET(self):  # noqa: N802
+            if not self._host_ok():
+                self._json(403, {"error": "unexpected Host header"})
+                return
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             try:
@@ -239,6 +256,9 @@ def _handler(dash: Dashboard):
                 time.sleep(0.25)
 
         def do_POST(self):  # noqa: N802
+            if not self._host_ok():
+                self._json(403, {"error": "unexpected Host header"})
+                return
             if self.headers.get("X-Leash-Token") != dash.token:
                 self._json(403, {"error": "missing or wrong X-Leash-Token"})
                 return

@@ -7,7 +7,8 @@
 
 Delivery writes to tmp/ and then renames into new/, and the agent claims a
 message by renaming it from new/ to cur/. Renames are atomic, so a message is
-never half-written and never processed twice.
+never half-written and never processed twice. If a run dies mid-message (kill
+switch, crash), the message stays in cur/; the supervisor moves it back to new/.
 """
 from __future__ import annotations
 
@@ -55,6 +56,19 @@ class MailStore:
         except FileNotFoundError:
             return None  # someone else claimed it
         return (box / "cur" / key).read_bytes()
+
+    def claimed(self, address: str) -> list[str]:
+        """Messages a run has claimed (cur/) and not filed yet."""
+        return sorted(p.name for p in (self.box(address) / "cur").glob("*.eml"))
+
+    def unclaim(self, address: str, key: str) -> bool:
+        """Give a claimed message back to the inbox (cur/ -> new/), for when its run died mid-message."""
+        box = self.box(address)
+        try:
+            os.replace(box / "cur" / key, box / "new" / key)
+        except FileNotFoundError:
+            return False
+        return True
 
     def read(self, address: str, key: str) -> bytes | None:
         box = self.box(address)
