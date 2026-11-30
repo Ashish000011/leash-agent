@@ -24,7 +24,7 @@ from ..scheduling import Scheduler, busy_blocks
 from ..store import Store
 from ..tools.calendar import CalendarTool
 from ..tools.mail import MailTool
-from .context import parse_raw_message, short_hash
+from .context import hold_uid, parse_raw_message
 
 
 class Executor:
@@ -131,7 +131,7 @@ class Executor:
         calendar now, at the confirmed time: the hold can fail (the slot was taken a moment earlier, CalDAV
         was down), and a human can delete it while the reply waits in its undo window."""
         start = datetime.fromisoformat(args["slot_times"][0][0])
-        got = self.cal.get(f"leash-hold-{short_hash(args.get('thread', ''))}")
+        got = self.cal.get(hold_uid(args.get("thread", "")))
         if got is None or got.start is None or abs((got.start - start).total_seconds()) >= 60:
             raise RuntimeError("the hold this reply confirms is not on the calendar (it failed or was removed), "
                                "so the reply would be false")

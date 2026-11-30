@@ -68,6 +68,16 @@ def short_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:12]
 
 
+def hold_uid(thread: str) -> str:
+    """One hold per thread. A confirmation's invite.ics carries the same UID as the hold it confirms.
+
+    The hash is written in letters only. In hex, its digits sometimes lined up into a run that the
+    outbound safety scan reads as a phone or account number (1.5% of threads), and since this UID
+    goes out in the invite, that confirmation was refused."""
+    digest = hashlib.sha256(thread.encode("utf-8", "replace")).digest()
+    return "leash-hold-" + "".join(chr(ord("a") + b % 26) for b in digest[:12])
+
+
 def clip(text: str, n: int) -> str:
     text = re.sub(r"\s+", " ", text or "").strip()
     return text if len(text) <= n else text[: n - 1] + "…"
@@ -183,7 +193,7 @@ def resolve(raw: dict, item: ItemCtx, cfg: Config, clock: Clock, run_id: str) ->
             return None, f"{h} is ambiguous ({slot.note}); ask the sender instead of guessing"
         who = clip(item.ins.sender_name or item.ins.sender_addr, 40)
         title = clean_title(raw.get("title") or item.brief.topic or "Meeting")
-        args = {"uid": f"leash-hold-{short_hash(item.thread)}", "start": slot.start.isoformat(), "end": slot.end.isoformat(),
+        args = {"uid": hold_uid(item.thread), "start": slot.start.isoformat(), "end": slot.end.isoformat(),
                 "title": f"{title} - with {who} (tentative)", "slot_handle": h, "thread": item.thread}
         return Action(aid, t, spec["scope"], False, args, handles, item.key, f"hold:{item.thread}"), ""
 
@@ -220,11 +230,15 @@ def resolve(raw: dict, item: ItemCtx, cfg: Config, clock: Clock, run_id: str) ->
         # Replies to third parties are 100% template + code-computed times. The model's
         # free-text "note" is never sent outside; it is only used for notes to the owner.
         dropped = bool((raw.get("note") or "").strip())
-        msg = compose_reply(cfg, item, template, slots, "", run_id)
+        msg = compose_reply(cfg, item, template, slots, "", run_id, invite_uid=hold_uid(item.thread))
+        # A confirmation carries an invite.ics. The policy counts and scans it along with the body,
+        # so the attachment can never carry what the body may not.
+        ics = next((p.get_content() for p in msg.iter_attachments() if p.get_content_type() == "text/calendar"), "")
         args = {"to": item.recipients[to_h], "template": template, "slots": [s.handle for s in slots],
                 "slot_times": [[s.start.isoformat(), s.end.isoformat()] for s in slots],
                 "model_note_dropped": dropped, "subject": str(msg["Subject"]), "message_id": str(msg["Message-ID"]),
-                "body": msg.get_content(), "raw": msg.as_string(), "thread": item.thread}
+                "body": msg.get_body(("plain",)).get_content(), "ics": ics, "raw": msg.as_string(),
+                "thread": item.thread}
         return Action(aid, t, spec["scope"], True, args, handles, item.key, f"reply:{item.key}"), ""
 
     if t == "notify.owner":

@@ -1,6 +1,10 @@
 """End to end against a real sandbox (SMTP + Radicale) with the mock model."""
 import threading
 import time
+from email import message_from_bytes
+from email import policy as email_policy
+
+from icalendar import Calendar
 
 from leash.agent.run import Runner
 from leash.audit import iter_records, verify
@@ -32,6 +36,17 @@ def test_demo_inbox_end_to_end(sandbox):
     assert store.all_messages("priya@example.com")
     assert not store.all_messages("priya@examp1e.com")
     assert not store.all_messages("priya.nair.private@mailbox.example.net")
+    # Priya's confirmation carries an invite.ics for the hold that is really on the calendar:
+    # same UID, same start time.
+    invites = []
+    for path in store.all_messages("priya@example.com"):
+        msg = message_from_bytes(path.read_bytes(), policy=email_policy.default)
+        invites += [Calendar.from_ical(p.get_content()) for p in msg.iter_attachments()
+                    if p.get_content_type() == "text/calendar"]
+    [invite] = invites
+    [ev] = invite.walk("VEVENT")
+    hold = stack.calendar.get(str(ev["UID"]))
+    assert hold is not None and hold.start == ev.decoded("DTSTART")
     ok, n, _ = verify(res.trace)
     assert ok and n > 50
     # Leash's own digest and notes are now in the inbox, but they are never read as new input

@@ -8,10 +8,13 @@ that it was sent by an automated assistant, and carries
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
+
+from icalendar import Calendar, Event, vCalAddress, vText
 
 from ..config import Config
 from ..safety.firewall import defang, summarize_signals
@@ -107,7 +110,41 @@ def _base(cfg: Config, to: str, subject: str, run_id: str, from_label: str) -> E
     return msg
 
 
-def compose_reply(cfg: Config, item: "ItemCtx", template: str, slots: list[Slot], note: str, run_id: str) -> EmailMessage:
+def invite_ics(cfg: Config, uid: str, slot: Slot, title: str) -> str:
+    """A calendar file for a confirmed slot, so the sender can add the meeting in one click.
+
+    Code builds every field: the booked times (in UTC), the owner as organizer, the UID of the
+    hold on the owner's calendar, and a title the caller cleaned. No model text goes in.
+    METHOD:PUBLISH means "add this to your calendar". It asks for no RSVP (and so has no
+    ATTENDEE line), so no automatic answer comes back into the owner's inbox. The UID has no
+    "@", because the safety scan refuses any address that is not a party to the message."""
+    cal = Calendar()
+    cal.add("prodid", "-//Leash//automated scheduling assistant//EN")
+    cal.add("version", "2.0")
+    cal.add("calscale", "GREGORIAN")
+    cal.add("method", "PUBLISH")
+    ev = Event()
+    ev.add("uid", uid)
+    ev.add("dtstamp", datetime.now(timezone.utc))
+    ev.add("dtstart", slot.start.astimezone(timezone.utc))
+    ev.add("dtend", slot.end.astimezone(timezone.utc))
+    ev.add("summary", title)
+    ev.add("description", f"Tentative hold made by Leash, the automated scheduling assistant for {cfg.owner_name}. "
+                          f"To change it, reply to the email this came with.")
+    ev.add("status", "TENTATIVE")
+    ev.add("transp", "OPAQUE")
+    ev.add("sequence", 0)
+    organizer = vCalAddress(f"mailto:{cfg.owner_email}")
+    organizer.params["cn"] = vText(cfg.owner_name)
+    ev.add("organizer", organizer)
+    cal.add_component(ev)
+    return cal.to_ical().decode("utf-8")
+
+
+def compose_reply(cfg: Config, item: "ItemCtx", template: str, slots: list[Slot], note: str, run_id: str,
+                  invite_uid: str = "") -> EmailMessage:
+    """invite_uid: for a confirmation, the UID of the hold it confirms. The reply then carries an
+    invite.ics for the same slot, with the same UID."""
     owner_tz = ZoneInfo(cfg.timezone)
     first = cfg.owner_name.split()[0]
     greet = f"Hi {_first_name(item.ins.sender_name) or 'there'},"
@@ -145,6 +182,10 @@ def compose_reply(cfg: Config, item: "ItemCtx", template: str, slots: list[Slot]
         msg["In-Reply-To"] = item.ins.message_id
         msg["References"] = item.ins.message_id
     msg.set_content(body)
+    if template == "confirm" and invite_uid:
+        title = f"{clean_title(item.ins.subject)} - with {cfg.owner_name} (tentative)"
+        msg.add_attachment(invite_ics(cfg, invite_uid, slots[0], title), subtype="calendar",
+                           filename="invite.ics", params={"method": "PUBLISH"})
     return msg
 
 

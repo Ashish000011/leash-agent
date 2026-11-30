@@ -72,6 +72,8 @@ class Policy:
             if not self._domain_ok(to):
                 return Verdict("deny", "recipient_domain", f"{to} is outside the allowed sandbox domains")
             text = f"{action.args.get('subject', '')}\n{action.args.get('body', '')}"
+            if action.args.get("ics"):  # a calendar invite leaves with the reply: it is counted and scanned too
+                text += "\n" + action.args["ics"]
             limit = self.max_owner_body if t == "notify.owner" else self.max_body
             if len(text) > limit:
                 return Verdict("deny", "size", f"message longer than {limit} characters")

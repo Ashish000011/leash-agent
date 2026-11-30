@@ -42,6 +42,20 @@ def latest_trace(runs: Path) -> Path | None:
     return max(traces, key=lambda p: p.stat().st_mtime) if traces else None
 
 
+def readable_text(msg) -> str:
+    """The text part of a mail Leash sent, plus the names of its attachments (a confirmation's
+    invite.ics). The page escapes all of it before showing it."""
+    text, files = "", []
+    for part in msg.walk():
+        if part.is_multipart():
+            continue
+        if part.get_filename():
+            files.append(part.get_filename())
+        elif part.get_content_type() == "text/plain" and not text:
+            text = (part.get_payload(decode=True) or b"").decode("utf-8", "replace")
+    return text + "".join(f"\n\n[attached: {f}]" for f in files)
+
+
 class Dashboard:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -120,8 +134,7 @@ class Dashboard:
                     continue
                 items.append({"to": msg.get("To", ""), "subject": msg.get("Subject", ""), "owner": box == owner_box,
                               "date": msg.get("Date", ""), "mtime": p.stat().st_mtime,
-                              "body": (msg.get_payload(decode=True) or b"").decode("utf-8", "replace")[:1500]
-                              if not msg.is_multipart() else ""})
+                              "body": readable_text(msg)[:1500]})
         return sorted(items, key=lambda x: -x["mtime"])[:12]
 
     def _calendar(self) -> list[dict]:
