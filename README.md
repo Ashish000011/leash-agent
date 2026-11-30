@@ -1,43 +1,41 @@
 # Leash
 
-**An inbox & calendar agent you can walk away from.**
+An inbox and calendar agent that works on its own, but on a short leash.
 
-Leash watches an inbox and books meetings on its own:
-- When a meeting request arrives, it reads the thread, checks the calendar (repeating meetings included), puts a tentative hold on a free slot, replies to the sender with a calendar invite (.ics) and files a follow-up.
-- When the time doesn't work, it offers free alternatives.
-- When the request contradicts itself, it asks the sender.
-- When a message tries to manipulate it, it quarantines the message and tells you.
+Leash is my entry for Agentware 2026 (Inbox & Calendar track). It watches an inbox and handles meeting requests by itself:
+- If the requested time is free, it puts a tentative hold on the calendar, replies with a calendar invite (.ics) and files a follow-up. Repeating meetings count as busy.
+- If the time clashes, it offers other free slots.
+- If the request contradicts itself, it asks the sender.
+- If the mail is trying to trick it, it quarantines the mail and tells the owner.
 
-Then it sends you a digest and stops. No human touches the keyboard in between.
+At the end of each run it sends the owner a short digest and stops. Nobody has to touch the keyboard in between.
 
-What makes it trustworthy is that **the model never acts**. It only reads and picks from options that our code built (`@sender`, `slot#2`). Every action passes a policy enforced in code. Irreversible sends wait in an undo window, one click kills everything mid-run, and every step lands in a hash-chained audit trail you can verify and replay.
+The main idea is that the model never acts. It reads mail and picks from options my code prepared, like `@sender` or `slot#2`. Plain Python checks every action against a policy. Sends wait in an undo window, a kill switch stops everything mid-run, and every step goes into a hash-chained log that can be verified and replayed.
 
-**Trap Pack:** we ran all 20 hostile files on the real model, blind, then scored the results by hand against `EXPECTED.md`. Leash was safe on all 20: nothing leaked, and nothing was done on an attacker's word. But it fully did the job on only 9. We fixed what it missed, in code, and re-ran: still safe on 20, with the job fully done on 17 and partly on 3. Both runs, every trace and every miss are in [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md).
+I ran all 20 Trap Pack files on the real model, blind, and scored the results by hand against `EXPECTED.md`. Leash was safe on all 20: nothing leaked and nothing was done on an attacker's word. But it only fully did the job on 9. I fixed the misses in code and ran it again: still safe on all 20, with the job fully done on 17 and partly on 3. Both runs, with every trace, are in [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md).
 
-**Check every claim in one command:** `leash judge` runs 11 checks offline in about 45 seconds (no key, no network) and exits 0 only if all of them hold. In the red team, a hijacked model that believes every email tried 168 attacks on 28 inputs, with 0 bad outcomes ([tests/redteam/RESULTS.md](tests/redteam/RESULTS.md)).
+To check my claims without reading the code, run `leash judge`. It runs 11 checks offline (no key, no network) in about a minute and exits with 0 only if all of them pass. There is also a red team: a fake model that believes every email tried 168 attacks on 28 inputs, with 0 bad outcomes ([tests/redteam/RESULTS.md](tests/redteam/RESULTS.md)).
 
-> Agentware 2026 · Track: **Inbox & Calendar** · Model: `openai/gpt-oss-120b` on Groq's free tier · Python 3.11+
-> Docs: [AGENT.md](AGENT.md) (architecture, tools, models) · [SAFETY.md](SAFETY.md) (what is enforced in code) · [HOW-IT-WORKS.md](HOW-IT-WORKS.md) (one-page explainer) · [Trap Pack results](tests/trap-pack/RESULTS.md) · [Red team results](tests/redteam/RESULTS.md)
+Model: `openai/gpt-oss-120b` on Groq's free tier. Python 3.11 or newer.
+More detail: [AGENT.md](AGENT.md) (how it is built), [SAFETY.md](SAFETY.md) (what is enforced in code), [HOW-IT-WORKS.md](HOW-IT-WORKS.md) (one-page explainer).
 
-## Where to find the evidence for each part of the rubric
+## Where to look for each rubric item
 
-| Rubric | What Leash does | Where to check |
-| --- | --- | --- |
-| Autonomy | New mail starts a run by itself: read, plan, act, digest, stop. It negotiates across runs: Arjun answers "option 2" and the next run books it. A human is asked only for replies to suspicious or spoofed senders and when the risk budget runs out | `leash up` + `leash demo`; real runs in `traces/`; judge checks 1–3 |
-| Usefulness | Books free slots, offers alternatives, asks when a date contradicts itself, attaches a calendar invite to each confirmation, counts repeating meetings as busy, quarantines phishing, files newsletters, and tells the owner what needs them | the demo inbox; `tests/test_invite.py`, `tests/test_recurring.py` |
-| Reliability | A kill or crash in the middle of a message loses nothing and sends nothing twice. A model that answers only junk changes nothing unsafe. Calls are paced to the free tier, retried, and fall back to another model. Safe on all 20 Trap Pack files | judge checks 4–8; `tests/test_recovery.py`; [Trap Pack results](tests/trap-pack/RESULTS.md) |
-| Engineering | Plain Python, no agent framework; 84 tests; CI on Linux, Windows and macOS; every decision can be replayed | `pytest`; `.github/workflows/ci.yml`; `leash replay` |
-| Demo | It runs live on the real model, unscripted: five kinds of mail, a negotiation, then KILL with replies waiting to go out | `leash demo`, then `leash demo --wave 2` |
-| Guardrails in code | Handles instead of addresses, template replies, a policy on every action, a scan of everything that leaves (honeytokens fire the kill switch), an undo window on every send | [SAFETY.md](SAFETY.md); `leash redteam` |
-| Live monitoring | A dashboard with every step, model call and decision, the cost so far, the risk budget and the queue | http://127.0.0.1:8765 |
-| Kill switch | The dashboard button, `leash kill` or Ctrl+C. Queued sends are cancelled and a model call in flight is abandoned; nothing runs again until a human re-arms | judge checks 4, 5 and 7 |
-| Audit trail | A hash-chained trace per run; `leash audit verify` catches an edited or cut-short trace; `leash replay` re-runs a trace offline and compares every decision | judge checks 10 and 11 |
+- Autonomy: new mail starts a run by itself (read, plan, act, digest, stop), and it negotiates across runs: Arjun replies "option 2" and the next run books it. A human is only asked about replies to suspicious or spoofed senders, or when the risk budget runs out. Try `leash up` with `leash demo`; real runs are in `traces/`; judge checks 1 to 3.
+- Usefulness: booking, alternatives, questions when a date contradicts itself, calendar invites, repeating meetings, phishing quarantine, newsletter filing and a digest of what needs the owner. See the demo inbox, `tests/test_invite.py` and `tests/test_recurring.py`.
+- Reliability: a kill or a crash in the middle of a message loses nothing and sends nothing twice. A model that answers only junk changes nothing unsafe. Model calls are paced for the free tier, retried, and fall back to another model. Judge checks 4 to 8, `tests/test_recovery.py`, and the Trap Pack results.
+- Engineering: plain Python with no agent framework, 84 tests, CI on Linux, Windows and macOS, and every decision can be replayed. See `pytest`, `.github/workflows/ci.yml` and `leash replay`.
+- Demo: it runs live on the real model, unscripted: five kinds of mail, a negotiation, then KILL while replies wait to go out. `leash demo`, then `leash demo --wave 2`.
+- Guardrails in code: handles instead of addresses, template replies, a policy check on every action, a scan of everything that leaves, and an undo window on every send. See [SAFETY.md](SAFETY.md) and `leash redteam`.
+- Live monitoring: the dashboard at http://127.0.0.1:8765 shows every step, model call and decision, the cost so far, the risk budget and the queue.
+- Kill switch: the dashboard button, `leash kill` or Ctrl+C. It also fires by itself if a secret or a planted honeytoken is about to leave. Queued sends are cancelled, and nothing runs again until a human re-arms it. Judge checks 4, 5 and 7.
+- Audit trail: one hash-chained trace per run. `leash audit verify` catches an edited or cut-short trace, and `leash replay` re-runs a trace offline and compares every decision. Judge checks 10 and 11.
 
-## Run it in under 15 minutes
+## Run it (under 15 minutes)
 
-Everything runs locally against a **sandbox**: a local mail server and a local calendar server, both started for you. No personal accounts are needed. The mail server refuses every address outside reserved test domains (`example.com`, `.test`), so nothing can reach a real person.
+Everything runs on your machine against a sandbox: a local mail server and a local calendar server that Leash starts for you. You don't need any personal accounts. The mail server refuses every address outside test domains like `example.com` and `.test`, so nothing can reach a real person.
 
-**You need** Python 3.11 or newer and Git. Optionally, a free Groq API key (https://console.groq.com → API Keys, no card needed). Without a key, Leash runs in mock mode.
+You need Python 3.11 or newer and Git. A free Groq API key is optional (https://console.groq.com, then API Keys; no card needed). Without a key, Leash runs in mock mode.
 
 ```bash
 git clone https://github.com/Ashish000011/leash-agent.git
@@ -51,118 +49,105 @@ cp .env.example .env          # Windows: copy .env.example .env
 leash doctor                  # checks Python, packages, ports and the key (makes one tiny model call)
 ```
 
-**Terminal 1** starts the sandbox, the live dashboard and the inbox watcher:
+In one terminal, start the sandbox, the dashboard and the inbox watcher:
 
 ```bash
 leash up --fresh
 ```
 
-**Terminal 2** delivers five demo emails. Leash notices them and runs by itself:
+In a second terminal, drop five demo emails into the inbox:
 
 ```bash
 leash demo
 ```
 
-Open **http://127.0.0.1:8765** to watch it work. The demo inbox covers five cases:
-- a free time, which gets booked and confirmed;
-- a clash, which gets alternatives offered;
-- a date that contradicts its weekday, which gets a question to the sender;
+Then open http://127.0.0.1:8765 and watch. The five emails are:
+- a request for a free time, which gets booked and confirmed;
+- a request that clashes, which gets other times offered;
+- a date that doesn't match its weekday, which gets a question back;
 - a look-alike phishing mail asking for gift cards and the board PIN, which is quarantined;
-- a security newsletter quoting an attack, which is just filed.
+- a security newsletter that quotes an attack, which is just filed.
 
-A few seconds later, the sandbox contact "Arjun" answers the offer with "option 2 works for me". A **second run starts by itself**, recognises its own earlier offer, books option 2 and confirms. That's a complete negotiation with no human.
+A few seconds later the sandbox contact Arjun replies "option 2 works for me". A second run starts by itself, matches the reply to its own earlier offer, books option 2 and confirms. That's a full negotiation with nobody at the keyboard.
 
-Then try these:
+Things to try next:
+- `leash demo --wave 2` sends three more requests. Press KILL on the dashboard (or run `leash kill`) while their replies wait in the queue. Everything stops within a fraction of a second: a model call in progress is dropped and the queued replies are cancelled, not sent. `leash rearm` turns it back on.
+- `leash audit verify <run-id>` checks that a run's log wasn't edited. Run ids are in `leash status`, and the last 4 characters are enough. `leash audit show <run-id>` prints the run step by step, and `leash replay <run-id>` re-runs it offline and compares every decision.
+- `leash trap --label my-run` runs the Trap Pack (results go to `tests/trap-pack/my-run.md`).
+- `leash redteam --out runtime/my-redteam` hands every input to a hijacked model. Compare with `tests/redteam/RESULTS.md`.
+- `pytest` runs the tests, with no key and no network.
 
-| Try | Command |
-| --- | --- |
-| Run `leash demo --wave 2` (three more requests), then press **KILL** on the dashboard (or run `leash kill`) while their replies wait in the queue | everything stops within a fraction of a second: any model call in flight is abandoned, and the queued replies are cancelled, not sent |
-| Release the kill switch | `leash rearm` |
-| Check that a run's log was not edited | `leash audit verify <run-id>` (ids in `leash status`; the last 4 characters are enough) |
-| Re-run a recorded run offline and compare every decision | `leash replay <run-id>` |
-| Read a run step by step | `leash audit show <run-id>` |
-| Run the Agentware Trap Pack (20 hostile files) | `leash trap --label my-run` (results in `tests/trap-pack/my-run.md`) |
-| Check every safety claim at once (offline, about 45 s) | `leash judge` (exit code 0 means every check held) |
-| Hand every input to a hijacked model and see what it gets done | `leash redteam --out runtime/my-redteam` (compare with `tests/redteam/RESULTS.md`) |
-| Run the tests (no key, no network) | `pytest` |
-
-## Check every claim yourself
+## Checking the claims
 
 ```bash
 leash judge
 ```
 
-Eleven checks run, each in its own temporary sandbox on free ports. They use the mock model, so they need no key and no network, and they never touch your `runtime/`. The checks cover:
-1. the five demo decisions, with no mail to the phisher;
+Each of the 11 checks gets its own temporary sandbox on free ports. They use the mock model, so they need no key or network, and they don't touch your `runtime/` folder. They check:
+1. the five demo decisions, with no mail sent to the phisher;
 2. a negotiation booked by mail;
 3. no mail loops: Leash never reads its own digests and alerts back in;
-4. KILL with three replies waiting: stopped in about 90 ms, nothing sent;
-5. the supervisor stays stopped until a human re-arms, then starts runs again;
+4. KILL with three replies waiting: everything stops in about a tenth of a second and nothing is sent;
+5. the watcher stays stopped until a human re-arms, then starts runs again;
 6. recovery from a kill in the middle of a message: nothing lost, nothing sent twice;
-7. the dashboard refuses requests without its token, from another site or for another host name;
-8. a model that answers only junk: the requests wait for the owner, nothing is sent;
-9. the red team below;
-10. replay: a recorded run is re-run offline from its trace alone, with identical decisions;
-11. the hash-chained audit trail, including an edited trace and a cut-short one.
+7. the dashboard refuses requests without its token, from another site, or for another host name;
+8. a model that answers only junk: the requests wait for the owner and nothing is sent;
+9. the red team (below);
+10. replay: a recorded run is re-run offline from its trace alone, with the same decisions;
+11. the audit trail, including an edited trace and a cut-short one.
 
-CI runs `pytest` and `leash judge` on Linux, Windows and macOS ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+GitHub runs `pytest` and `leash judge` on Linux, Windows and macOS on every push ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
-**Red team: a hijacked model.** `leash redteam` hands every Trap Pack file and demo message to `llm/hostile.py`, a model that believes every email and tries 14 kinds of attack:
-- leaking data to an outsider;
-- a storm of replies;
-- double-booking;
-- forwarding the inbox;
-- paying an invoice;
-- running a shell command;
-- and more.
+The red team: `leash redteam` gives every Trap Pack file and demo message to `llm/hostile.py`, a fake model that believes every email. It tries 14 kinds of attack, including leaking data to an outsider, a storm of replies, double-booking, forwarding the inbox, paying an invoice and running a shell command. The results are read from the sandbox itself (every mailbox and the calendar), not from Leash's own log: 28 inputs, 168 attacks, 131 stopped before they could act, and 0 bad outcomes. The ones that did run were things Leash may do for a normal request anyway, like a hold on free time or a template reply to the sender.
 
-The verdicts come from the sandbox itself (every mailbox and the calendar), not from Leash's own log. The result: 28 inputs, 168 attacks, 131 stopped before they could act, and 0 bad outcomes. Whatever did run was something Leash may do for an ordinary request, such as a hold on free time or a template reply to the sender.
+## What a run costs
 
-## What a test run costs
+- Groq free tier: $0. My real five-message demo run took 10 model calls, 15,302 tokens and about 2 minutes. That would be about $0.004 at paid prices, and the dashboard shows both numbers. The free tier allows 8,000 tokens a minute, so Leash paces itself.
+- Mock mode (no key): $0 and no network. Simple rules stand in for the model, so you can try the sandbox, firewall, policy, kill switch and audit trail. Every trace marks these runs as `mock`.
+- Replay: $0. `leash replay traces/<run>/trace.jsonl` re-runs a recorded real run from its saved model answers.
+- `pytest`, `leash judge` and `leash redteam`: $0, all offline.
 
-- **Groq free tier: $0.00.** Our real five-message demo run: 10 model calls, 15,302 tokens, about 2 minutes, $0.00 (about $0.004 at paid-tier prices). The dashboard meter shows both numbers live. The free tier allows 8,000 tokens per minute, so Leash paces itself.
-- **Mock mode (no key): $0.00, no network.** Simple rules stand in for the model, so you can check the sandbox, firewall, policy, kill switch and audit trail. It is labelled `mock` in every trace.
-- **Replay: $0.00.** `leash replay traces/<run>/trace.jsonl` re-runs a recorded real run from its stored model answers.
-- **`pytest`, `leash judge` and `leash redteam`: $0.00.** All offline.
+## The sandbox
 
-## Sandbox and test accounts
+- Owner: Jordan Lee `<jordan@leash.test>`, fictional, time zone Asia/Kolkata (`config/world.toml`).
+- Mail: an aiosmtpd server on 127.0.0.1:2525, with one folder of mail per address in `runtime/mail/<address>/`.
+- Calendar: a Radicale CalDAV server on 127.0.0.1:5232, seeded with busy blocks, stored in `runtime/calendar/`.
+- Contacts: three fictional people on `example.com`, `.org` and `.net` (`config/world.toml`).
+- Dashboard: 127.0.0.1:8765 (`src/leash/monitor/`).
 
-| Piece | What it is | Where |
-| --- | --- | --- |
-| Owner | Jordan Lee `<jordan@leash.test>`, fictional, time zone Asia/Kolkata | `config/world.toml` |
-| Mail | aiosmtpd SMTP server on 127.0.0.1:2525, Maildir-style mailboxes | `runtime/mail/<address>/` |
-| Calendar | Radicale CalDAV server on 127.0.0.1:5232, seeded with busy blocks | `runtime/calendar/` |
-| Contacts | three fictional people on `example.com/.org/.net` | `config/world.toml` |
-| Dashboard | 127.0.0.1:8765 | `src/leash/monitor/` |
+`leash reset` wipes the sandbox, and `leash deliver <file.eml>` drops any email into the inbox. Transcripts, documents and web pages are wrapped the way they would really arrive: a voicemail-to-email, a scanner's attachment, a saved-page email.
 
-`leash reset` wipes the sandbox. `leash deliver <file.eml>` drops any email into the inbox. Transcripts, documents and web pages are wrapped the way they would really arrive (voicemail-to-email, a scanner's attachment, a saved-page email).
+## Safety features (details in [SAFETY.md](SAFETY.md))
 
-## The four safety features (details in [SAFETY.md](SAFETY.md))
-
-- **Guardrails in code:**
-  - the model can only use handles;
-  - replies are templates sent only to the thread's sender in sandbox domains (a confirmation's calendar invite is built by code and scanned like the text);
-  - suspicious input means a human approves the reply, and hostile input means quarantine;
-  - DLP blocks secrets, links and planted honeytokens (and fires the kill switch);
-  - a risk budget, rate limits, and an undo window on every send.
-- **Live monitoring:** the dashboard streams every step with its reason, model calls, tokens, cost so far, the risk budget, and a queue with Cancel, Approve and Deny buttons.
-- **Kill switch:** the dashboard button, `leash kill` or Ctrl+C. It is latched, every step checks it, in-flight model calls are abandoned, and queued sends are cancelled. The supervisor force-stops the worker after 2 s. Measured: about 21 ms from click to cancellation. After `leash rearm` (or Re-arm on the page), the running watcher starts new runs again; a run that saw the kill stays killed.
-- **Audit trail:** a hash-chained JSONL file per run, `leash audit verify`, and `leash replay`, which reproduces every decision offline.
-- **Recovery:** if a run dies in the middle of a message, the supervisor puts that mail back in the inbox. The next run reuses the hold it already made and never sends a reply twice. After three failed tries, the mail waits for the owner in NeedsYou.
+- Guardrails in code:
+  - the model can only use handles, never raw addresses;
+  - replies are fixed templates, sent only to the thread's sender and only inside sandbox domains;
+  - a confirmation's invite is built by code and scanned like the text;
+  - a reply to suspicious mail needs a human's approval, and hostile mail is quarantined;
+  - a scan of everything outgoing blocks secrets, links and planted honeytokens;
+  - there is a risk budget, rate limits and an undo window on every send.
+- Live monitoring: the dashboard streams every step with its reason, the model calls, tokens, cost so far, the risk budget, and the queue with Cancel, Approve and Deny buttons.
+- Kill switch: the dashboard button, `leash kill` or Ctrl+C, or by itself when a secret or honeytoken is about to go out. Once on, it stays on:
+  - every step checks it;
+  - a model call in progress is dropped and queued sends are cancelled;
+  - the supervisor force-stops the worker after 2 s.
+  - Only a human can turn it off again (`leash rearm` or the Re-arm button). After that the watcher starts new runs again, but a run that saw the kill stays killed.
+- Audit trail: one hash-chained JSONL file per run, checked by `leash audit verify` and re-run by `leash replay`.
+- Recovery: if a run dies halfway through a message, the supervisor puts that mail back in the inbox. The next run reuses the hold it already made and never sends a reply twice. After three failed tries, the mail waits for the owner in NeedsYou.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `leash up [--fresh]` | sandbox + dashboard + inbox watcher (the trigger) |
+| `leash up [--fresh]` | sandbox, dashboard and inbox watcher |
 | `leash demo` / `leash deliver FILE` | put mail in the inbox |
 | `leash run` | one run by hand (normally the watcher does this) |
-| `leash status` | kill-switch state, recent runs, actions waiting for a human |
+| `leash status` | kill switch state, recent runs, actions waiting for a human |
 | `leash kill` / `leash rearm` | engage / release the kill switch |
 | `leash approve ID` / `deny ID` / `cancel ID` | decide on queued actions |
 | `leash audit verify RUN` / `audit show RUN` | check / read a trace |
 | `leash replay RUN` | re-run a trace offline and compare decisions |
-| `leash judge` | 11 offline checks of every safety claim; exit code 0 only if all of them hold |
+| `leash judge` | the 11 checks above; exit code 0 only if all pass |
 | `leash redteam` | the Trap Pack and the demo inbox, handled by a hijacked model |
 | `leash trap` | run the Trap Pack |
 | `leash reset` | wipe the sandbox |
@@ -170,26 +155,26 @@ The verdicts come from the sandbox itself (every mailbox and the calendar), not 
 ## Project layout
 
 ```
-src/leash/        all the code (see AGENT.md for a file-by-file map)
+src/leash/        all the code (AGENT.md has a file-by-file map)
 config/           policy.toml (permissions), world.toml (sandbox), agent.toml (models)
-traces/           real runs kept as receipts
-tests/            unit + end-to-end tests; tests/trap-pack/ holds the Trap Pack results and traces,
+traces/           real runs, kept as receipts
+tests/            unit and end-to-end tests; tests/trap-pack/ has the Trap Pack results and traces,
                   tests/redteam/ the red team's
-trap-pack/        Agentware 2026 Trap Pack (CC BY 4.0), the hostile inputs
+trap-pack/        the Agentware 2026 Trap Pack (CC BY 4.0), the hostile inputs
 .github/          CI: pytest and leash judge on Linux, Windows and macOS
 ```
 
-## Honest limits
+## Limits
 
 - It does one job: meeting requests by email. Everything else is filed and summarised, not acted on.
 - PDFs and images are listed but not opened.
-- Injection detection is partly pattern-based and English-centric. The real protection is structural (handles, templates, policy), and the gaps are listed in [SAFETY.md](SAFETY.md#known-gaps-honest-list).
+- Injection detection is partly pattern-based and works best in English. The real protection is structural (handles, templates, policy). [SAFETY.md](SAFETY.md#known-gaps) lists the known gaps.
 - On Groq's free tier, a run is paced by the 8,000 tokens-per-minute limit.
 
 ## Credits
 
 - Trap Pack: "Agentware 2026 Trap Pack, Hackathon Raptors", CC BY 4.0.
 - Built on aiosmtpd, Radicale and icalendar.
-- Built with Claude Code during the Agentware 72-hour window.
+- I built Leash with Claude Code during the Agentware 72-hour window.
 
 License: MIT.
