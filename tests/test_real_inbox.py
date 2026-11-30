@@ -553,6 +553,51 @@ def test_a_whole_real_inbox_run_in_drafts_mode(account, tmp_path, monkeypatch, c
 
 
 # ---- the commands ------------------------------------------------------------------------------------
+def test_leash_up_real_runs_the_calendar_dashboard_and_poller_but_no_sandbox_mail_server(
+        account, tmp_path, monkeypatch, capsys):
+    import dataclasses
+
+    from leash.cli import main
+    from leash.doctor import _port_free
+    from leash.supervisor import Supervisor
+    ports = {name: _free_port() for name in ("smtp", "caldav", "web", "dashboard")}
+    for name, port in ports.items():
+        monkeypatch.setenv(f"LEASH_{name.upper()}_PORT", str(port))
+    runtime = tmp_path / "runtime"
+    monkeypatch.setenv("LEASH_RUNTIME", str(runtime))
+    monkeypatch.setenv("LEASH_INBOX", "sandbox")
+    from_env = RealSettings.from_env.__func__
+    monkeypatch.setattr(RealSettings, "from_env", classmethod(
+        lambda cls, c: dataclasses.replace(from_env(cls, c), poll_seconds=0.2)))  # a test cannot wait 30 s
+    account.add("INBOX", _mail("old mail"))
+    seen = {}
+
+    def wait_for(cond, seconds=15.0):
+        deadline = time.monotonic() + seconds
+        while not cond() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return cond()
+
+    def watcher(self):  # stands in for the supervisor's loop: a worker process could not see the fake server
+        seen["real"], seen["owner"] = self.cfg.real, self.cfg.owner_email
+        seen["sandbox smtp running"] = not _port_free("127.0.0.1", ports["smtp"])
+        seen["calendar running"] = not _port_free("127.0.0.1", ports["caldav"])
+        seen["dashboard running"] = not _port_free("127.0.0.1", ports["dashboard"])
+        seen["baseline"] = wait_for(lambda: (runtime / "imap-state.json").exists())
+        account.add("INBOX", _mail("hello from outside"))
+        seen["fetched"] = wait_for(lambda: MailStore(self.cfg.paths.mail).list_new(OWNER))
+
+    monkeypatch.setattr(Supervisor, "loop", watcher)
+    assert main(["up", "--real"]) == 0
+    assert seen == {"real": True, "owner": OWNER, "sandbox smtp running": False, "calendar running": True,
+                    "dashboard running": True, "baseline": True, "fetched": ["imap-7001-0000000002.eml"]}
+    out = capsys.readouterr().out
+    assert "drafts mode: replies are saved in your Drafts folder; nothing is sent" in out
+    assert "me****@example.com" in out and OWNER not in out and SECRET not in out
+    # Everything stopped (a subprocess can take a moment to let go of its port).
+    assert wait_for(lambda: _port_free("127.0.0.1", ports["caldav"]) and _port_free("127.0.0.1", ports["dashboard"]))
+
+
 def test_leash_up_real_refuses_to_start_without_its_settings(account, tmp_path, monkeypatch, capsys):
     from leash.cli import main
     monkeypatch.setenv("LEASH_RUNTIME", str(tmp_path / "runtime"))

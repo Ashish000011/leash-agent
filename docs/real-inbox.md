@@ -37,6 +37,8 @@ Then I send myself a test email from another account, for example "Can we meet o
 
 To stop, I press Ctrl+C (twice), use the kill switch on the dashboard, or run `leash kill`.
 
+When a reply needs my approval, I approve it on the dashboard, or with `leash approve --real <id>` in another terminal. Without `--real`, a command works on the sandbox.
+
 ## Turning on real sending
 
 Sending is off unless I turn it on, and nothing in the committed config can turn it on. To send for real I add three lines to `.env`:
@@ -55,6 +57,7 @@ Every reply still passes the policy check and waits out the undo window first, a
 
 - I have tested this only with a fake IMAP server and a fake SMTP server (`tests/test_real_inbox.py`), not yet against a live Gmail account. The tests check that only new mail is read, that `BODY.PEEK[]` is used, that my messages are never changed, flagged or deleted, that drafts land in the right folder with the reply and the invite, that sending only logs in over TLS, and that the password never shows up in logs, the audit trail or the dashboard.
 - Google Calendar is not supported. It needs OAuth, which is out of scope for this project. The calendar stays the local sandbox calendar, so the holds Leash makes do not show up in my Google Calendar.
-- Leash watches one folder (INBOX) and polls every 30 seconds. It does not use IMAP IDLE (push).
+- Leash watches one folder (INBOX) and polls every 30 seconds. It does not use IMAP IDLE (push). In Gmail, INBOX also holds the Promotions and Social tabs, so Leash reads those too. It files newsletters and does not answer them.
+- Leash remembers what it offered by the Message-ID of its reply. If Gmail gives a draft a new Message-ID when I send it, Leash may not link the answer to its offer and will treat the answer as a new message.
 - An app password gives full access to my mailbox. Leash only ever opens the inbox read-only and only appends to Drafts, but the password itself could do more, so I keep it in `.env` only and revoke it when I am done.
 - Work and school Google accounts may not allow app passwords. That is up to the account's admin.
