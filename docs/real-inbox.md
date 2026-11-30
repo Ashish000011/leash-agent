@@ -9,7 +9,7 @@ I wrote this for Gmail with an app password, because that is what I use. Any mai
 - It reads only mail that arrives after I start it. On the very first start it notes the newest message in my inbox and leaves everything older alone. It remembers where it stopped (in `runtime/imap-state.json`), so a restart neither repeats a message nor skips one.
 - It opens my inbox read-only and fetches messages with `BODY.PEEK[]`, so nothing gets marked as read. It never flags, moves, archives or deletes anything in my mailbox. When Leash files a message (Newsletter, NeedsYou, and so on), it files its own local copy, not the one in Gmail.
 - It saves each reply it wants to send as a draft in my Drafts folder, complete with the invite.ics file when it confirms a meeting. The end-of-run summary it writes for me becomes a draft too, addressed to me.
-- Everything before that point works exactly as in the sandbox: the input firewall, the policy, the 15-second undo window, the kill switch and the hash-chained audit trail. The dashboard still shows the replies under Sent, with a note that they were saved as drafts.
+- Everything before that point works exactly as in the sandbox: the input firewall, the policy, the undo window, the kill switch and the hash-chained audit trail. The dashboard still shows the replies under Sent, with a note that they were saved as drafts.
 - Replies may only be addressed to the domains I list in `config/inbox.toml`, plus my own domain (so the summary can reach me). The policy still only lets Leash answer the person who wrote the message.
 - While the kill switch is engaged, Leash does not touch my mailbox at all. Mail that arrives meanwhile is picked up after I re-arm it.
 - By default the calendar is still the local sandbox calendar. Holds and invites use it, not my Google Calendar. I can point Leash at a real CalDAV calendar instead (see below), but not at Google Calendar.
@@ -63,7 +63,7 @@ LEASH_CALDAV_USER=my.name@fastmail.com
 LEASH_CALDAV_PASSWORD=an-app-password
 ```
 
-On Nextcloud the address looks like `https://my.cloud/remote.php/dav/calendars/myname/personal/`. iCloud also works with an app-specific password, but its calendar address is hard to find by hand. If I leave the user and password empty, Leash uses the IMAP login.
+On Nextcloud the address looks like `https://my.cloud/remote.php/dav/calendars/myname/personal/`. iCloud should work the same way with an app-specific password, but its calendar address is hard to find by hand. If I leave the user and password empty, Leash uses the IMAP login.
 
 With this set, `leash up --real` starts no local calendar. Leash reads my busy time from the real calendar and adds only its own tentative holds and follow-up tasks there. It never deletes or changes my events. It refuses a plain http:// address, because basic auth sends the password with every request. `leash doctor --real --offline` checks this login too.
 
