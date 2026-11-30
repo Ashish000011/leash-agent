@@ -14,15 +14,26 @@ import time
 from pathlib import Path
 
 
-def wait_for_port(host: str, port: int, timeout: float = 15.0) -> bool:
+def wait_for_port(host: str, port: int, timeout: float = 15.0, alive=None) -> bool:
+    """True once something listens on host:port. Gives up early if alive() says the server has exited."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
             with socket.create_connection((host, port), timeout=0.5):
                 return True
         except OSError:
+            if alive is not None and not alive():
+                return False
             time.sleep(0.1)
     return False
+
+
+def _tail(path: Path, lines: int = 20) -> str:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return "(no log)"
+    return "\n".join(text.splitlines()[-lines:]) or "(the log is empty)"
 
 
 def port_in_use(host: str, port: int) -> bool:
@@ -65,9 +76,14 @@ class RadicaleServer:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self.proc = subprocess.Popen([sys.executable, "-m", "radicale", "--config", str(ini)],
                                      stdout=log, stderr=log, stdin=subprocess.DEVNULL, creationflags=flags)
-        if not wait_for_port(self.host, self.port, 20):
+        # A slow machine can take a while to start Radicale, so wait up to a minute, but stop at once if it
+        # exits, and show the end of its log: without it, a failure on someone else's machine says nothing.
+        if not wait_for_port(self.host, self.port, 60, alive=lambda: self.proc.poll() is None):
+            code = self.proc.poll()
             self.stop()
-            raise RuntimeError(f"Radicale did not start on {self.host}:{self.port}; see {self.log_file}")
+            why = f"it exited with code {code}" if code is not None else "it did not answer within 60 s"
+            raise RuntimeError(f"Radicale did not start on {self.host}:{self.port} ({why}). "
+                               f"The end of its log, {self.log_file}:\n{_tail(self.log_file)}")
 
     def stop(self) -> None:
         if self.proc and self.proc.poll() is None:

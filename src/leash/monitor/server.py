@@ -53,7 +53,9 @@ def readable_text(msg) -> str:
             files.append(part.get_filename())
         elif part.get_content_type() == "text/plain" and not text:
             text = (part.get_payload(decode=True) or b"").decode("utf-8", "replace")
-    return text + "".join(f"\n\n[attached: {f}]" for f in files)
+    if files:
+        text = text.rstrip() + "".join(f"\n\n[attached: {f}]" for f in files)
+    return text
 
 
 class Dashboard:
