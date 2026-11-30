@@ -21,9 +21,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 PAGE = ROOT / "src" / "leash" / "monitor" / "static" / "index.html"
 RUNS = ["r20261130-170549-290e", "r20261130-170807-2be9", "r20261130-170916-11aa"]
-# One address in the recorded phishing mail was on example.net. The published files keep to the sandbox
-# domains, so it is written as example.org here. Nothing the page does depends on it.
-SWAPS = {"example.net": "example.org"}
+# The recording is published as it was. The phishing mail uses example.net, a reserved example domain too.
+SWAPS: dict = {}
 
 
 def clean(text: str) -> str:

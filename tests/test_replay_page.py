@@ -8,7 +8,7 @@ RUNS = ["r20261130-170549-290e", "r20261130-170807-2be9", "r20261130-170916-11aa
 PUBLISHED = [p for p in REPLAY.rglob("*") if p.is_file()]
 
 ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
-SANDBOX = re.compile(r"(^|\.)(test|example\.org|example\.com|examp1e\.com)$", re.I)
+SANDBOX = re.compile(r"(^|\.)(test|example\.org|example\.com|example\.net|examp1e\.com)$", re.I)
 PATH = re.compile(r"[A-Za-z]:[\\/](?:Users|Windows|Program|agentware|home)|/(?:Users|home)/\w|\\\\Users\\\\", re.I)
 
 
